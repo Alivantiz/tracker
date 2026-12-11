@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Minus, Plus, WifiOff, AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { onSaveStatus } from './save'
 
 export function Loading() {
-  return (
-    <div className="page" style={{ display:'flex', alignItems:'center', justifyContent:'center', minHeight:'60vh' }}>
-      <div className="spinner" />
-    </div>
-  )
+  return <div className="center"><div className="spinner" /></div>
 }
 
 // Вместо вечной загрузки — понятное сообщение и кнопка «Повторить»
@@ -14,18 +11,18 @@ export function ErrorBox({ error, onRetry }) {
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   const net = offline || /fetch|network|failed|timeout/i.test(String(error?.message || error))
   return (
-    <div className="page" style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:'60vh', padding:24, textAlign:'center', gap:12 }}>
-      <div style={{ fontSize:44 }}>{net ? '📡' : '⚠️'}</div>
-      <div style={{ fontSize:17, fontWeight:800 }}>{net ? 'Нет связи с базой' : 'Что-то пошло не так'}</div>
-      <div style={{ fontSize:13, color:'var(--muted)', maxWidth:300 }}>
-        {net ? 'Проверь интернет и попробуй ещё раз.' : String(error?.message || error)}
+    <div className="center">
+      {net ? <WifiOff size={28} strokeWidth={1.5} className="muted" /> : <AlertTriangle size={28} strokeWidth={1.5} className="muted" />}
+      <div style={{ fontSize:17, fontWeight:600 }}>{net ? 'Нет связи с базой' : 'Не удалось загрузить'}</div>
+      <div className="muted" style={{ fontSize:14, maxWidth:300 }}>
+        {net ? 'Проверь интернет и попробуй ещё раз' : String(error?.message || error)}
       </div>
-      {onRetry && <button className="btn btn-primary" onClick={onRetry} style={{ marginTop:8 }}>Повторить</button>}
+      {onRetry && <button className="btn btn-secondary" onClick={onRetry} style={{ marginTop:8 }}>Повторить</button>}
     </div>
   )
 }
 
-// Загрузка данных с обработкой ошибок: const { data, error, loading, reload } = useLoad(fn, deps)
+// Загрузка данных с обработкой ошибок
 export function useLoad(fn, deps = []) {
   const [st, setSt] = useState({ data: null, error: null, loading: true })
   const [n, setN] = useState(0)
@@ -43,53 +40,43 @@ export function useLoad(fn, deps = []) {
 }
 
 export function SaveIndicator() {
-  const [s, setS] = useState('idle')
-  useEffect(() => onSaveStatus(setS), [])
-  if (s === 'idle') return null
+  const [s, setS] = useState({ status: 'idle', error: '' })
+  useEffect(() => onSaveStatus((status, error) => setS({ status, error })), [])
+  if (s.status === 'idle') return null
   const map = {
-    saving: ['⏳ Сохраняется…', 'var(--muted)'],
-    saved:  ['✓ Сохранено', 'var(--green)'],
-    error:  ['⚠ Нет связи — сохраню, когда появится интернет', 'var(--red)'],
+    saving: [<Loader2 key="i" size={14} className="spin-icon" />, 'Сохраняется'],
+    saved:  [<Check key="i" size={14} className="pos" />, 'Сохранено'],
+    error:  [<WifiOff key="i" size={14} className="accent" />, 'Нет связи. Сохраню, когда появится интернет'],
+    denied: [<AlertTriangle key="i" size={14} className="neg" />, s.error || 'Не сохранилось'],
   }
-  const [text, color] = map[s]
-  return (
-    <div style={{ position:'fixed', top:'calc(env(safe-area-inset-top) + 8px)', left:'50%', transform:'translateX(-50%)', zIndex:300,
-      background:'var(--bg2)', border:`1px solid ${color}`, color, borderRadius:20, padding:'5px 14px', fontSize:12, fontWeight:700,
-      whiteSpace:'nowrap', boxShadow:'0 4px 16px rgba(0,0,0,.4)' }}>
-      {text}
-    </div>
-  )
+  const [icon, text] = map[s.status]
+  return <div className="toast" role="status">{icon}<span>{text}</span></div>
 }
 
 // Поле с кнопками − / +
-export function Stepper({ value, onChange, color, step = 1, placeholder = '0' }) {
+export function Stepper({ value, onChange, step = 1, label }) {
   const v = Number(value) || 0
   return (
-    <div className="stepper" style={color ? { borderColor: v > 0 ? color + '66' : undefined } : undefined}>
-      <button type="button" onClick={() => onChange(Math.max(0, v - step))} aria-label="меньше">−</button>
-      <input type="number" inputMode="numeric" value={value || ''} placeholder={placeholder}
-        onChange={e => onChange(Math.max(0, parseInt(e.target.value) || 0))}
-        onFocus={e => e.target.select()} style={color && v > 0 ? { color } : undefined} />
-      <button type="button" onClick={() => onChange(v + step)} aria-label="больше">+</button>
+    <div className="stepper">
+      <button type="button" onClick={() => onChange(Math.max(0, +(v - step).toFixed(2)))} aria-label={`${label || ''} меньше`}><Minus size={16} strokeWidth={1.75} /></button>
+      <input type="number" inputMode={step % 1 ? 'decimal' : 'numeric'} value={value || ''} placeholder="0" aria-label={label}
+        onChange={e => { const n = step % 1 ? parseFloat(e.target.value) : parseInt(e.target.value); onChange(Math.max(0, n || 0)) }}
+        onFocus={e => e.target.select()} />
+      <button type="button" onClick={() => onChange(+(v + step).toFixed(2))} aria-label={`${label || ''} больше`}><Plus size={16} strokeWidth={1.75} /></button>
     </div>
   )
 }
 
-export function Row({ label, value, valColor, bold, size, sub }) {
-  return (
-    <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', fontSize:size||13, padding:'4px 0', gap:8 }}>
-      <span style={{ color:'var(--muted)' }}>{label}{sub && <span style={{ fontSize:11, marginLeft:6 }}>{sub}</span>}</span>
-      <span style={{ color:valColor||'var(--text)', fontWeight:bold?800:500, whiteSpace:'nowrap' }}>{value}</span>
-    </div>
-  )
+export function KV({ label, value, className = '', valueClass = '' }) {
+  return <div className={'kv ' + className}><span>{label}</span><span className={valueClass}>{value}</span></div>
 }
 
-export function Tile({ label, value, color, sub, wide }) {
+export function Stat({ label, value, note, valueClass = '' }) {
   return (
-    <div className="tile" style={{ gridColumn: wide ? '1/-1' : undefined }}>
-      <div className="tile-label">{label}</div>
-      <div className="tile-value" style={{ color: color || 'var(--text)' }}>{value}</div>
-      {sub && <div style={{ fontSize:11, color:'var(--muted)', marginTop:2 }}>{sub}</div>}
+    <div className="stat">
+      <div className={'stat-value ' + valueClass}>{value}</div>
+      <div className="stat-label">{label}</div>
+      {note && <div className="stat-note">{note}</div>}
     </div>
   )
 }
@@ -98,21 +85,47 @@ export function Chips({ options, value, onChange }) {
   return (
     <div className="chips">
       {options.map(o => (
-        <button key={o.value} type="button" className={'chip' + (o.value === value ? ' active' : '')} onClick={() => onChange(o.value)}>
-          {o.label}
+        <button key={String(o.value)} type="button" className={'chip' + (o.value === value ? ' active' : '')} onClick={() => onChange(o.value)}>
+          {o.label}{o.count != null && <span className="count">{o.count}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-export function Modal({ children, onClose }) {
+export function Segmented({ options, value, onChange }) {
   return (
-    <div onClick={onClose} style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', zIndex:200, display:'flex', alignItems:'flex-end', justifyContent:'center' }}>
-      <div onClick={e => e.stopPropagation()} className="fade-in"
-        style={{ background:'var(--bg2)', borderTop:'1px solid var(--border)', borderRadius:'18px 18px 0 0', padding:'20px 18px calc(20px + env(safe-area-inset-bottom))', width:'100%', maxWidth:480, maxHeight:'88vh', overflowY:'auto' }}>
+    <div className="segmented">
+      {options.map(o => (
+        <button key={String(o.value)} type="button" className={o.value === value ? 'active' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
+      ))}
+    </div>
+  )
+}
+
+export function Sheet({ children, onClose, title, subtitle, actions }) {
+  useEffect(() => {
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [])
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()} role="dialog" aria-label={title}>
+        <div className="sheet-grip" />
+        {title && (
+          <div className="sheet-head">
+            <div style={{ minWidth:0 }}>
+              <div className="sheet-title">{title}</div>
+              {subtitle && <div className="muted" style={{ fontSize:14, marginTop:2 }}>{subtitle}</div>}
+            </div>
+          </div>
+        )}
         {children}
+        {actions && <div className="sheet-actions">{actions}</div>}
       </div>
     </div>
   )
 }
+// старое имя
+export const Modal = ({ children, onClose }) => <Sheet onClose={onClose}>{children}</Sheet>

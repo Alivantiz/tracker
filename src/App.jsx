@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CalendarDays, Wallet, BarChart3, History, Settings2, User } from 'lucide-react'
 import { AuthProvider, LoginScreen, useAuth } from './auth'
 import { Loading, ErrorBox, SaveIndicator } from './ui'
 import DayView from './components/DayView'
@@ -8,16 +9,16 @@ import HistoryView from './components/HistoryView'
 import SettingsView from './components/SettingsView'
 
 const OWNER_TABS = [
-  { key:'day',      icon:'📋', label:'День' },
-  { key:'debts',    icon:'💳', label:'Долги' },
-  { key:'report',   icon:'📊', label:'Отчёт' },
-  { key:'history',  icon:'📅', label:'История' },
-  { key:'settings', icon:'⚙️', label:'Ещё' },
+  { key:'day',      Icon: CalendarDays, label:'День' },
+  { key:'debts',    Icon: Wallet,       label:'Долги' },
+  { key:'report',   Icon: BarChart3,    label:'Отчёт' },
+  { key:'history',  Icon: History,      label:'История' },
+  { key:'settings', Icon: Settings2,    label:'Ещё' },
 ]
 const COURIER_TABS = [
-  { key:'day',      icon:'📋', label:'День' },
-  { key:'debts',    icon:'💳', label:'Долги' },
-  { key:'settings', icon:'👤', label:'Профиль' },
+  { key:'day',      Icon: CalendarDays, label:'День' },
+  { key:'debts',    Icon: Wallet,       label:'Долги' },
+  { key:'settings', Icon: User,         label:'Профиль' },
 ]
 
 function Shell() {
@@ -29,13 +30,13 @@ function Shell() {
   if (error || !profile) return (
     <div>
       <ErrorBox error={error || 'Профиль не найден'} onRetry={retry} />
-      <div style={{ textAlign:'center' }}><button className="link-btn" onClick={signOut}>Выйти</button></div>
+      <div style={{ textAlign:'center' }}><button className="link" onClick={signOut}>Выйти</button></div>
     </div>
   )
 
   const tabs = isOwner ? OWNER_TABS : COURIER_TABS
   return (
-    <div style={{ maxWidth:480, margin:'0 auto', minHeight:'100vh' }}>
+    <div style={{ minHeight:'100vh' }}>
       <SaveIndicator />
       {tab === 'day'      && <DayView key={profile.id} />}
       {tab === 'debts'    && <DebtsView />}
@@ -45,7 +46,7 @@ function Shell() {
       <nav className="nav">
         {tabs.map(t => (
           <button key={t.key} className={`nav-btn ${tab === t.key ? 'active' : ''}`} onClick={() => { setTab(t.key); window.scrollTo(0, 0) }}>
-            <span className="icon">{t.icon}</span>{t.label}
+            <t.Icon size={22} strokeWidth={tab === t.key ? 1.9 : 1.5} />{t.label}
           </button>
         ))}
       </nav>

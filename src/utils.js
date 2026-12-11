@@ -15,6 +15,24 @@ export function dateLong(str) {
 export function dateShort(str) {
   return new Date(str + 'T00:00:00').toLocaleDateString('ru-RU', { day:'numeric', month:'short' })
 }
+export function dateHeader(str) {
+  const t = todayStr()
+  const d = new Date(str + 'T00:00:00')
+  const dm = d.toLocaleDateString('ru-RU', { day:'numeric', month:'long' })
+  if (str === t) return `Сегодня, ${dm}`
+  if (str === dateAdd(t, -1)) return `Вчера, ${dm}`
+  const wd = d.toLocaleDateString('ru-RU', { weekday:'short' })
+  return d.getFullYear() === new Date().getFullYear() ? `${wd}, ${dm}` : d.toLocaleDateString('ru-RU', { day:'numeric', month:'short', year:'numeric' })
+}
+// Поиск без учёта казахских букв и регистра: «Мөлдір» находится по «молдир»
+export function normalize(s) {
+  const map = { 'ө':'о','ұ':'у','ү':'у','қ':'к','ң':'н','ғ':'г','һ':'х','і':'и','ә':'а','ё':'е','й':'и' }
+  return String(s || '').toLowerCase().replace(/[өұүқңғһіәёй]/g, c => map[c]).trim()
+}
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16) })
+}
 export function daysBetween(a, b) {
   return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000)
 }
@@ -26,8 +44,9 @@ export function saleValue(s) {
 export function salePaid(s) {
   return (Number(s?.paid_cash) || 0) + (Number(s?.paid_kaspi) || 0)
 }
-export const CATS = ['📦 Закупы', '💸 Расходы', '👷 Зарплата']
-export const CAT_COLOR = { '📦 Закупы':'var(--purple)', '💸 Расходы':'var(--orange)', '👷 Зарплата':'var(--blue)' }
+export const CATS = ['📦 Закупы', '💸 Расходы', '👷 Зарплата']   // так хранится в базе
+export const CAT_LABEL = { '📦 Закупы':'Закупы', '💸 Расходы':'Расходы', '👷 Зарплата':'Зарплата' }
+export const CAT_COLOR = { '📦 Закупы':'#8b8fd6', '💸 Расходы':'#c98b5a', '👷 Зарплата':'#6aa7c8' }
 export function expensesByCat(expenses) {
   const out = { '📦 Закупы':0, '💸 Расходы':0, '👷 Зарплата':0 }
   ;(expenses || []).forEach(e => { const c = e.category || '💸 Расходы'; out[c] = (out[c] || 0) + (Number(e.amount) || 0) })

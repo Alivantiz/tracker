@@ -51,20 +51,18 @@ export function LoginScreen() {
   }
 
   return (
-    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:'100vh', padding:32, gap:24 }}>
-      <div style={{ fontSize:52 }}>🫓</div>
-      <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>Лепёшки</div>
-      <form onSubmit={e => { e.preventDefault(); submit() }} style={{ width:'100%', maxWidth:320, display:'flex', flexDirection:'column', gap:12 }}>
-        <input className="input" placeholder="Логин" value={login} autoCapitalize="none" autoCorrect="off"
-          autoComplete="username" onChange={e => setLogin(e.target.value)}
-          style={{ textAlign:'center', fontSize:18, padding:13 }} />
-        <input className="input" type="password" placeholder="Пароль" value={pw} inputMode="numeric"
-          autoComplete="current-password" onChange={e => setPw(e.target.value)}
-          style={{ textAlign:'center', fontSize:18, padding:13, borderColor: err ? 'var(--red)' : undefined }} />
-        <button className="btn btn-primary" type="submit" disabled={busy} style={{ width:'100%', fontSize:16, padding:14, opacity: busy ? .6 : 1 }}>
-          {busy ? 'Вход…' : 'Войти'}
-        </button>
-        {err && <div style={{ textAlign:'center', color:'var(--red)', fontSize:13 }}>{err}</div>}
+    <div style={{ minHeight:'100vh', display:'flex', flexDirection:'column', justifyContent:'center', padding:'32px 24px', maxWidth:400, margin:'0 auto' }}>
+      <img src="/apple-touch-icon.png" alt="" width="56" height="56" style={{ borderRadius:14, marginBottom:20 }} />
+      <div className="title">Лепёшки</div>
+      <div className="muted" style={{ marginTop:4, marginBottom:28 }}>Учёт развоза по магазинам</div>
+      <form onSubmit={e => { e.preventDefault(); submit() }} className="form-grid">
+        <label className="field"><span className="field-label">Логин</span>
+          <input className="input" value={login} autoCapitalize="none" autoCorrect="off" autoComplete="username" onChange={e => setLogin(e.target.value)} /></label>
+        <label className="field"><span className="field-label">Пароль</span>
+          <input className="input" type="password" value={pw} inputMode="numeric" autoComplete="current-password" onChange={e => setPw(e.target.value)}
+            style={err ? { borderColor:'var(--neg)' } : undefined} /></label>
+        {err && <div className="neg" style={{ fontSize:14 }}>{err}</div>}
+        <button className="btn btn-primary btn-block" type="submit" disabled={busy} style={{ marginTop:8 }}>{busy ? 'Вход…' : 'Войти'}</button>
       </form>
     </div>
   )

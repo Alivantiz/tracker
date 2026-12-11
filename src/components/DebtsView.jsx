@@ -1,8 +1,11 @@
 import { useState } from 'react'
+import { ChevronRight, ChevronDown, X } from 'lucide-react'
 import { supabase, must } from '../supabase'
 import { useAuth } from '../auth'
-import { Loading, ErrorBox, useLoad, Row, Chips, Modal } from '../ui'
-import { todayStr, fmtMoney, fmtDate, daysBetween, saleValue, salePaid } from '../utils'
+import { Loading, ErrorBox, useLoad, KV, Chips, Segmented, Sheet } from '../ui'
+import { todayStr, fmtMoney, fmtDate, dateShort, daysBetween, saleValue, salePaid } from '../utils'
+
+const ageText = n => n === 0 ? 'сегодня' : n === 1 ? '1 день' : n < 5 ? `${n} дня` : `${n} дней`
 
 export default function DebtsView() {
   const { isOwner, profile } = useAuth()
@@ -29,158 +32,165 @@ export default function DebtsView() {
   if (isOwner && who !== 'all') list = list.filter(s => who === 'mine' ? !s.courier_id : s.courier_id === who)
 
   const rows = list.map(s => ({ shop: s, ...(bal[s.id] || {}), debt: Number(bal[s.id]?.debt) || 0 }))
+    .filter(r => !r.shop.archived || Math.abs(r.debt) > 0.5)
   const debtors = rows.filter(r => r.debt > 0.5).sort((a, b) => b.debt - a.debt)
   const overpaid = rows.filter(r => r.debt < -0.5)
+  const zero = rows.filter(r => Math.abs(r.debt) <= 0.5)
   const total = debtors.reduce((a, r) => a + r.debt, 0)
   const today = todayStr()
 
   return (
-    <div className="page fade-in">
-      {openShop && (
-        <ShopLedger shop={openShop} balance={bal[openShop.id]} isOwner={isOwner}
-          onClose={changed => { setOpenShop(null); if (changed) q.reload() }} />
-      )}
-      <div className="header">
-        <div style={{ fontSize:20, fontWeight:800, marginBottom:8 }}>Долги магазинов</div>
-        <div style={{ display:'flex', alignItems:'baseline', gap:10 }}>
-          <div style={{ fontSize:28, fontWeight:800, color: total > 0 ? 'var(--accent)' : 'var(--green)' }}>{fmtMoney(total)}</div>
-          <div style={{ fontSize:13, color:'var(--muted)' }}>{debtors.length ? `должны ${debtors.length} маг.` : 'никто не должен 🎉'}</div>
+    <div className="page">
+      {openShop && <ShopLedger shop={openShop} balance={bal[openShop.id]} isOwner={isOwner} me={profile.id}
+        onClose={changed => { setOpenShop(null); if (changed) q.reload() }} />}
+
+      <div style={{ padding:'20px 0 4px' }}>
+        <div className="muted" style={{ fontSize:14 }}>Магазины должны</div>
+        <div className="hero-number" style={{ marginTop:4 }}>{fmtMoney(total)}</div>
+        <div className="muted" style={{ fontSize:14, marginTop:4 }}>
+          {debtors.length ? `${debtors.length} ${debtors.length === 1 ? 'магазин' : debtors.length < 5 ? 'магазина' : 'магазинов'} с долгом` : 'Долгов нет'}
         </div>
       </div>
 
-      <div style={{ padding:'10px 12px 0' }}>
-        {isOwner && couriers.length > 0 && (
-          <Chips value={who} onChange={setWho}
-            options={[{ value:'all', label:'Все' }, { value:'mine', label:'Мои' }, ...couriers.map(c => ({ value:c.id, label:c.name }))]} />
-        )}
+      {isOwner && couriers.length > 0 && (
+        <div style={{ marginTop:12 }}>
+          <Chips value={who} onChange={setWho} options={[{ value:'all', label:'Все' }, { value:'mine', label:'Мои' }, ...couriers.map(c => ({ value:c.id, label:c.name }))]} />
+        </div>
+      )}
 
-        {debtors.map(r => {
-          const age = r.debt_since ? daysBetween(r.debt_since, today) : 0
-          const courier = couriers.find(c => c.id === r.shop.courier_id)
-          return (
-            <button key={r.shop.id} className="card list-row" onClick={() => setOpenShop(r.shop)}>
-              <div style={{ minWidth:0, textAlign:'left' }}>
-                <div style={{ fontWeight:800, fontSize:15 }}>{r.shop.name}</div>
-                <div style={{ fontSize:12, color: age >= 3 ? 'var(--red)' : 'var(--muted)', marginTop:2 }}>
-                  {r.debt_since ? `с ${fmtDate(r.debt_since)} · ${age === 0 ? 'сегодня' : age === 1 ? '1 день' : age + ' дн.'}` : ''}
-                  {isOwner && courier ? <span style={{ color:'var(--muted)' }}> · 🚚 {courier.name}</span> : null}
-                </div>
-                {r.last_payment && <div style={{ fontSize:11, color:'var(--muted)', marginTop:1 }}>последняя оплата {fmtDate(r.last_payment)}</div>}
-              </div>
-              <div style={{ textAlign:'right' }}>
-                <div style={{ fontWeight:800, fontSize:16, color:'var(--accent)' }}>{fmtMoney(r.debt)}</div>
-                <div style={{ fontSize:11, color:'var(--muted)' }}>принять ›</div>
-              </div>
-            </button>
-          )
-        })}
+      {debtors.length > 0 && (
+        <>
+          <div className="section-label">С долгом</div>
+          <div className="group">
+            {debtors.map(r => {
+              const age = r.debt_since ? daysBetween(r.debt_since, today) : 0
+              const courier = couriers.find(c => c.id === r.shop.courier_id)
+              return (
+                <button key={r.shop.id} className="row" onClick={() => setOpenShop(r.shop)}>
+                  <div className="row-main">
+                    <div className="row-title">{r.shop.name}{r.shop.archived ? ' · в архиве' : ''}</div>
+                    <div className="row-sub">
+                      {r.debt_since && <span className={age >= 3 ? 'neg' : ''}>с {fmtDate(r.debt_since).slice(0, 5)}, {ageText(age)}</span>}
+                      {isOwner && courier ? ` · ${courier.name}` : ''}
+                    </div>
+                  </div>
+                  <span className="row-value">{fmtMoney(r.debt)}</span>
+                  <ChevronRight size={18} strokeWidth={1.5} className="chev" />
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
 
-        {overpaid.length > 0 && (
-          <>
-            <div className="section-title" style={{ marginTop:16 }}>Переплатили (зачтётся в следующий раз)</div>
+      {overpaid.length > 0 && (
+        <>
+          <div className="section-label">Переплатили — зачтётся в следующий раз</div>
+          <div className="group">
             {overpaid.map(r => (
-              <button key={r.shop.id} className="card list-row" onClick={() => setOpenShop(r.shop)}>
-                <span style={{ fontWeight:700 }}>{r.shop.name}</span>
-                <span style={{ color:'var(--green)', fontWeight:800 }}>{fmtMoney(-r.debt)}</span>
+              <button key={r.shop.id} className="row" onClick={() => setOpenShop(r.shop)}>
+                <span className="row-title">{r.shop.name}</span>
+                <span className="row-value pos">{fmtMoney(-r.debt)}</span>
+                <ChevronRight size={18} strokeWidth={1.5} className="chev" />
               </button>
             ))}
-          </>
-        )}
+          </div>
+        </>
+      )}
 
-        <button className="section-title link-btn" style={{ marginTop:16, textDecoration:'none' }} onClick={() => setShowZero(v => !v)}>
-          <span>Без долга ({rows.filter(r => Math.abs(r.debt) <= 0.5).length}) {showZero ? '▴' : '▾'}</span>
-        </button>
-        {showZero && <div className="card" style={{ padding:'4px 14px' }}>
-          {rows.filter(r => Math.abs(r.debt) <= 0.5).map(r => (
-            <button key={r.shop.id} onClick={() => setOpenShop(r.shop)} className="plain-row">
-              <span>{r.shop.name}</span><span style={{ color:'var(--green)' }}>✓ 0 ₸</span>
-            </button>
-          ))}
-          {rows.every(r => Math.abs(r.debt) > 0.5) && <div style={{ padding:10, color:'var(--muted)', fontSize:13 }}>—</div>}
-        </div>}
-      </div>
+      {zero.length > 0 && (
+        <>
+          <button className="section-label link" style={{ width:'100%' }} onClick={() => setShowZero(v => !v)}>
+            <span>Без долга · {zero.length}</span>{showZero ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          </button>
+          {showZero && (
+            <div className="group">
+              {zero.map(r => (
+                <button key={r.shop.id} className="row" onClick={() => setOpenShop(r.shop)}>
+                  <span className="row-title">{r.shop.name}</span>
+                  <ChevronRight size={18} strokeWidth={1.5} className="chev" />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }
 
-// История магазина: продажи, оплаты, приём оплаты долга
-function ShopLedger({ shop, balance, isOwner, onClose }) {
+// История магазина и приём оплаты
+function ShopLedger({ shop, balance, isOwner, me, onClose }) {
   const [mode, setMode] = useState(null) // 'pay' | 'adjust'
-  const [changed, setChanged] = useState(false)
   const q = useLoad(async () => {
     const [sales, payments] = await Promise.all([
       must(supabase.from('sales').select('quantity,returns,price,paid_cash,paid_kaspi,days!inner(date)').eq('shop_id', shop.id)),
       must(supabase.from('payments').select('*').eq('shop_id', shop.id).order('date', { ascending:false })),
     ])
     return { sales, payments }
-  }, [shop.id, changed])
+  }, [shop.id])
 
   const debt = Number(balance?.debt) || 0
 
-  async function savePayment({ amount, method, date, note, kind }) {
-    const { error } = await supabase.from('payments').insert({ shop_id: shop.id, amount, method, date, note: note || null, kind })
-    if (error) { alert('Не сохранилось: ' + error.message); return }
-    setMode(null); setChanged(c => !c)
+  async function savePayment(p) {
+    const { error } = await supabase.from('payments').insert({ shop_id: shop.id, ...p, note: p.note || null })
+    if (error) { alert(/42501|policy/.test(error.code + error.message) ? 'Нет прав на это действие' : 'Не сохранилось: ' + error.message); return }
     onClose(true)
   }
   async function removePayment(id) {
-    if (!confirm('Удалить эту оплату?')) return
+    if (!confirm('Удалить эту запись?')) return
     const { error } = await supabase.from('payments').delete().eq('id', id)
     if (error) { alert('Не удалилось: ' + error.message); return }
     onClose(true)
   }
+  const canDelete = p => isOwner || (p.kind === 'extra' && p.created_by === me && Date.now() - new Date(p.created_at) < 86400000)
 
-  // лента событий
   const events = []
   if (q.data) {
     q.data.sales.forEach(s => {
       const d = s.days.date, v = saleValue(s), p = salePaid(s)
-      if (v) events.push({ date: d, label: `Взяли ${(s.quantity || 0) - (s.returns || 0)} шт`, amount: -v })
-      const how = Number(s.paid_cash) && Number(s.paid_kaspi) ? ` (нал ${fmtMoney(s.paid_cash)} + Каспи ${fmtMoney(s.paid_kaspi)})` : Number(s.paid_kaspi) ? ' · Каспи' : ' · наличка'
-      if (p) events.push({ date: d, label: `Оплата при развозе${how}`, amount: p })
+      const cash = Number(s.paid_cash) || 0, kaspi = Number(s.paid_kaspi) || 0
+      if (v) events.push({ date: d, order: 0, label: `Взяли ${(s.quantity || 0) - (s.returns || 0)} шт`, amount: -v })
+      if (p) events.push({ date: d, order: 1, label: cash && kaspi ? `Оплата: наличными ${fmtMoney(cash)}, Каспи ${fmtMoney(kaspi)}` : kaspi ? 'Оплата Каспи' : 'Оплата наличными', amount: p })
     })
     q.data.payments.forEach(p => events.push({
-      date: p.date, label: p.kind === 'adjust' ? `Поправка${p.note ? ': ' + p.note : ''}` : `Оплата долга · ${p.method}${p.note ? ' · ' + p.note : ''}`,
-      amount: Number(p.amount), id: p.id,
+      date: p.date, order: 2, p,
+      label: p.kind === 'adjust' ? `Поправка${p.note ? ': ' + p.note : ''}` : `Оплата долга, ${p.method === 'Каспи' ? 'Каспи' : 'наличными'}${p.note ? ' · ' + p.note : ''}`,
+      amount: Number(p.amount),
     }))
-    events.sort((a, b) => b.date.localeCompare(a.date) || (a.amount > 0 ? -1 : 1))
+    events.sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order)
   }
 
   return (
-    <Modal onClose={() => onClose(false)}>
-      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:4 }}>
-        <div style={{ fontSize:18, fontWeight:800 }}>{shop.name}</div>
-        <button className="icon-btn" onClick={() => onClose(false)} style={{ fontSize:22 }}>×</button>
-      </div>
-      <div style={{ fontSize:14, marginBottom:14, color: debt > 0.5 ? 'var(--accent)' : 'var(--green)', fontWeight:800 }}>
-        {debt > 0.5 ? `Должен ${fmtMoney(debt)}` : debt < -0.5 ? `Переплата ${fmtMoney(-debt)}` : 'Долга нет'}
-        {debt > 0.5 && balance?.debt_since && <span style={{ color:'var(--muted)', fontWeight:500 }}> · с {fmtDate(balance.debt_since)}</span>}
-      </div>
-
+    <Sheet onClose={() => onClose(false)} title={shop.name}
+      subtitle={debt > 0.5 ? `Должен ${fmtMoney(debt)}${balance?.debt_since ? ` с ${dateShort(balance.debt_since)}` : ''}` : debt < -0.5 ? `Переплата ${fmtMoney(-debt)}` : 'Долга нет'}>
       {!mode && (
-        <div style={{ display:'flex', gap:8, marginBottom:14 }}>
-          <button className="btn btn-primary" style={{ flex:2 }} onClick={() => setMode('pay')}>💰 Принять оплату</button>
-          {isOwner && <button className="btn btn-ghost" style={{ flex:1 }} onClick={() => setMode('adjust')}>Поправка</button>}
+        <div className="btn-row" style={{ marginBottom:8 }}>
+          <button className="btn btn-primary" onClick={() => setMode('pay')}>Принять оплату</button>
+          {isOwner && <button className="btn btn-secondary" style={{ flex:'0 0 auto' }} onClick={() => setMode('adjust')}>Поправка</button>}
         </div>
       )}
       {mode && <PaymentForm mode={mode} debt={debt} onCancel={() => setMode(null)} onSave={savePayment} />}
 
-      <div className="section-title">История</div>
+      <div className="section-label">История</div>
       {q.loading && <div className="spinner" />}
-      {q.error && <div style={{ color:'var(--red)', fontSize:13 }}>Не удалось загрузить. <button className="link-btn" onClick={q.reload}>Повторить</button></div>}
-      {events.slice(0, 60).map((e, i) => (
-        <div key={i} className="plain-row" style={{ cursor:'default' }}>
-          <span style={{ fontSize:13 }}><span style={{ color:'var(--muted)' }}>{fmtDate(e.date).slice(0, 5)}</span> {e.label}</span>
-          <span style={{ display:'flex', alignItems:'center', gap:6, whiteSpace:'nowrap' }}>
-            <span style={{ color: e.amount > 0 ? 'var(--green)' : 'var(--text)', fontWeight:700, fontSize:13 }}>
-              {e.amount > 0 ? '+' : '−'}{fmtMoney(Math.abs(e.amount))}
-            </span>
-            {e.id && <button className="icon-btn" style={{ color:'var(--red)' }} onClick={() => removePayment(e.id)}>×</button>}
-          </span>
+      {q.error && <div className="muted" style={{ fontSize:14 }}>Не удалось загрузить. <button className="link" onClick={q.reload}>Повторить</button></div>}
+      {q.data && (
+        <div className="group">
+          {events.slice(0, 80).map((e, i) => (
+            <div key={i} className="row" style={{ minHeight:44, padding:'10px 8px 10px 14px' }}>
+              <div className="row-main">
+                <div style={{ fontSize:14 }}>{e.label}</div>
+                <div className="row-sub">{dateShort(e.date)}</div>
+              </div>
+              <span className={'row-value ' + (e.amount > 0 ? 'pos' : '')}>{e.amount > 0 ? '+' : '−'}{fmtMoney(Math.abs(e.amount))}</span>
+              {e.p && canDelete(e.p) ? <button className="icon-btn" onClick={() => removePayment(e.p.id)} aria-label="Удалить"><X size={16} strokeWidth={1.5} /></button> : <span style={{ width:36 }} />}
+            </div>
+          ))}
+          {events.length === 0 && <div className="row muted">Пока пусто</div>}
         </div>
-      ))}
-      {q.data && events.length === 0 && <div style={{ color:'var(--muted)', fontSize:13 }}>Пока пусто</div>}
-    </Modal>
+      )}
+    </Sheet>
   )
 }
 
@@ -189,40 +199,34 @@ function PaymentForm({ mode, debt, onCancel, onSave }) {
   const [method, setMethod] = useState('Наличка')
   const [date, setDate] = useState(todayStr())
   const [note, setNote] = useState('')
-  const [sign, setSign] = useState(1) // для поправки: +1 уменьшить долг, −1 добавить долг
-  const n = parseFloat(amount) || 0
+  const [sign, setSign] = useState(-1) // поправка: −1 добавить долг, +1 списать
+  const n = Math.max(0, parseFloat(amount) || 0)
 
   return (
-    <div className="card" style={{ borderColor:'var(--accent)', marginBottom:14 }}>
-      {mode === 'adjust' && (
-        <>
-          <div style={{ fontSize:12, color:'var(--muted)', marginBottom:8 }}>
-            Если долг в приложении не совпадает с реальным (например, долг был ещё до приложения) — поправь здесь.
-          </div>
-          <Chips value={sign} onChange={setSign} options={[{ value:-1, label:'Добавить долг' }, { value:1, label:'Списать долг' }]} />
-        </>
-      )}
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:8 }}>
-        <div><div className="field-label">Сумма ₸</div>
-          <input className="input big" type="number" inputMode="numeric" value={amount} autoFocus onChange={e => setAmount(e.target.value)} />
+    <div className="card" style={{ marginBottom:8, background:'var(--surface-2)' }}>
+      <div className="form-grid">
+        {mode === 'adjust' && (
+          <>
+            <div className="muted" style={{ fontSize:14 }}>Если долг в приложении не совпадает с настоящим — например, магазин был должен ещё до приложения.</div>
+            <Segmented value={sign} onChange={setSign} options={[{ value:-1, label:'Добавить долг' }, { value:1, label:'Списать долг' }]} />
+          </>
+        )}
+        <div className="form-grid cols-2">
+          <label className="field"><span className="field-label">Сумма, ₸</span>
+            <input className="input big" type="number" inputMode="numeric" value={amount} autoFocus onChange={e => setAmount(e.target.value.replace('-', ''))} /></label>
+          <label className="field"><span className="field-label">Дата</span>
+            <input className="input" type="date" value={date} max={todayStr()} onChange={e => setDate(e.target.value > todayStr() ? todayStr() : e.target.value)} /></label>
         </div>
-        <div><div className="field-label">Дата</div>
-          <input className="input" type="date" value={date} max={todayStr()} onChange={e => setDate(e.target.value)} style={{ padding:'10px 8px' }} />
+        {mode === 'pay' && <Segmented value={method} onChange={setMethod} options={[{ value:'Наличка', label:'Наличными' }, { value:'Каспи', label:'Каспи' }]} />}
+        <input className="input" placeholder="Комментарий, если нужно" value={note} onChange={e => setNote(e.target.value)} />
+        {mode === 'pay' && n > 0 && <KV label={debt - n >= -0.5 ? 'Останется долг' : 'Переплата'} value={fmtMoney(Math.abs(debt - n))} valueClass={debt - n > 0.5 ? 'accent' : ''} />}
+        <div className="btn-row">
+          <button className="btn btn-secondary" onClick={onCancel}>Отмена</button>
+          <button className="btn btn-primary" disabled={n <= 0}
+            onClick={() => onSave(mode === 'pay'
+              ? { amount: n, method, date, note, kind: 'extra' }
+              : { amount: n * sign, method: 'Поправка', date, note, kind: 'adjust' })}>Сохранить</button>
         </div>
-      </div>
-      {mode === 'pay' && <Chips value={method} onChange={setMethod} options={[{ value:'Наличка', label:'💵 Наличка' }, { value:'Каспи', label:'📱 Каспи' }]} />}
-      <input className="input" placeholder="Комментарий (необязательно)" value={note} onChange={e => setNote(e.target.value)} style={{ marginBottom:10 }} />
-      {mode === 'pay' && n > 0 && (
-        <Row label={debt - n >= 0 ? 'Останется долг' : 'Переплата'} value={fmtMoney(Math.abs(debt - n))} valColor={debt - n > 0.5 ? 'var(--accent)' : 'var(--green)'} />
-      )}
-      <div style={{ display:'flex', gap:8, marginTop:8 }}>
-        <button className="btn btn-ghost" style={{ flex:1 }} onClick={onCancel}>Отмена</button>
-        <button className="btn btn-primary" style={{ flex:2, opacity: n > 0 ? 1 : .4 }} disabled={n <= 0}
-          onClick={() => onSave(mode === 'pay'
-            ? { amount: n, method, date, note, kind: 'extra' }
-            : { amount: n * sign, method: 'Поправка', date, note, kind: 'adjust' })}>
-          Сохранить
-        </button>
       </div>
     </div>
   )
