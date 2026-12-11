@@ -371,6 +371,7 @@ function PeopleSection({ staff, shops, onChanged, showToast }) {
   const [form, setForm] = useState({ name:'', login:'', password:'' })
   const [editId, setEditId] = useState(null)
   const [editName, setEditName] = useState('')
+  const [editLogin, setEditLogin] = useState('')
   const [pwFor, setPwFor] = useState(null)
   const [newPw, setNewPw] = useState('')
 
@@ -382,11 +383,19 @@ function PeopleSection({ staff, shops, onChanged, showToast }) {
     if (error) { showToast(error.message); return }
     setAdding(false); setForm({ name:'', login:'', password:'' }); showToast('Развозчик добавлен'); onChanged()
   }
-  async function rename(id) {
+  async function rename(p) {
     if (!editName.trim()) return
-    const { error } = await supabase.from('profiles').update({ name: editName.trim() }).eq('id', id)
-    if (error) { showToast(error.message); return }
-    setEditId(null); showToast('Сохранено'); onChanged()
+    const login = editLogin.trim().toLowerCase()
+    if (login !== p.login) {
+      if (!/^[a-z0-9_.-]{3,}$/.test(login)) { showToast('Логин — латиницей или цифрами, от 3 символов'); return }
+      const { error } = await supabase.rpc('set_staff_login', { p_user: p.id, p_login: login })
+      if (error) { showToast(error.message); return }
+    }
+    if (editName.trim() !== p.name) {
+      const { error } = await supabase.from('profiles').update({ name: editName.trim() }).eq('id', p.id)
+      if (error) { showToast(error.message); return }
+    }
+    setEditId(null); showToast(login !== p.login ? `Готово. Новый логин: ${login}` : 'Сохранено'); onChanged()
   }
   async function setPassword(id) {
     if (newPw.length < 6) { showToast('Пароль минимум 6 символов'); return }
@@ -403,9 +412,12 @@ function PeopleSection({ staff, shops, onChanged, showToast }) {
       {staff.map(p => (
         <div className="card" key={p.id}>
           {editId === p.id ? (
-            <div style={{ display:'flex', gap:8 }}>
-              <input className="input" value={editName} autoFocus onChange={e => setEditName(e.target.value)} onKeyDown={e => e.key === 'Enter' && rename(p.id)} />
-              <Btn color="var(--green)" onClick={() => rename(p.id)}>OK</Btn>
+            <div>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, marginBottom:8 }}>
+                <div><Lbl>Имя</Lbl><input className="input" value={editName} autoFocus onChange={e => setEditName(e.target.value)} /></div>
+                <div><Lbl>Логин</Lbl><input className="input" value={editLogin} autoCapitalize="none" autoCorrect="off" onChange={e => setEditLogin(e.target.value)} /></div>
+              </div>
+              <Row2><Btn color="var(--green)" onClick={() => rename(p)}>Сохранить</Btn><Btn onClick={() => setEditId(null)}>Отмена</Btn></Row2>
             </div>
           ) : (
             <div style={{ display:'flex', alignItems:'center', gap:8 }}>
@@ -413,8 +425,8 @@ function PeopleSection({ staff, shops, onChanged, showToast }) {
                 <div style={{ fontSize:14, fontWeight:700 }}>{p.role === 'owner' ? '👑 ' : '🚚 '}{p.name}</div>
                 <div style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>логин: <b>{p.login}</b> · {p.role === 'owner' ? 'владелец, видит всё' : 'видит только свои магазины'}</div>
               </div>
-              <button onClick={() => { setEditId(p.id); setEditName(p.name) }} style={ib('var(--accent)')}>✏️</button>
-              {p.role === 'courier' && <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setNewPw('') }} style={ib('var(--blue)')}>🔑</button>}
+              <button onClick={() => { setEditId(p.id); setEditName(p.name); setEditLogin(p.login) }} style={ib('var(--accent)')}>✏️</button>
+              <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setNewPw('') }} style={ib('var(--blue)')}>🔑</button>
             </div>
           )}
           {p.role === 'courier' && editId !== p.id && (

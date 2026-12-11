@@ -117,6 +117,24 @@ end $$;
 revoke all on function public.set_staff_password(uuid,text) from public, anon;
 grant execute on function public.set_staff_password(uuid,text) to authenticated;
 
+-- Владелец меняет логин (себе или развозчику)
+create or replace function public.set_staff_login(p_user uuid, p_login text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_login text := lower(trim(p_login));
+  v_email text := lower(trim(p_login)) || '@lepeshki.app';
+begin
+  if not public.is_owner() then raise exception 'Только владелец'; end if;
+  if v_login !~ '^[a-z0-9_.-]{3,}$' then raise exception 'Логин — латиницей или цифрами, от 3 символов'; end if;
+  if exists (select 1 from public.profiles where login = v_login and id <> p_user) then raise exception 'Такой логин уже есть'; end if;
+  update auth.users set email = v_email, updated_at = now() where id = p_user;
+  update auth.identities set identity_data = identity_data || jsonb_build_object('email', v_email)
+    where user_id = p_user and provider = 'email';
+  update public.profiles set login = v_login where id = p_user;
+end $$;
+revoke all on function public.set_staff_login(uuid,text) from public, anon;
+grant execute on function public.set_staff_login(uuid,text) to authenticated;
+
 -- ── Баланс (долг) по магазинам ──────────────────────────────────────
 -- debt_since — с какого дня висит неоплаченное (старые оплаты гасят старые продажи)
 create or replace function public.shop_balances()
