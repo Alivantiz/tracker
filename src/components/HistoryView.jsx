@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
+import { ErrorBox } from '../ui'
 import { fmtDate, fmtMoney, fmtMonthLabel, calcDayStats, dayRemaining } from '../utils'
 
 export default function HistoryView() {
@@ -9,24 +10,31 @@ export default function HistoryView() {
   const [openDay, setOpenDay] = useState(null)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo]     = useState('')
+  const [error, setError]       = useState(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     async function load() {
-      const [{ data: daysData }, { data: shopsData }] = await Promise.all([
+      const res = await Promise.all([
         supabase.from('days').select(`
           id, date, baked,
-          sales ( id, shop_id, quantity, price, payment_type, returns, bonus ),
+          sales ( id, shop_id, quantity, price, payment_type, returns, bonus, paid_cash, paid_kaspi ),
           expenses ( id, amount, name, category )
         `).order('date', { ascending: false }),
         supabase.from('shops').select('*').order('sort_order'),
       ])
+      const err = res.find(r => r.error)?.error
+      if (err) { setError(err); setLoading(false); return }
+      const [{ data: daysData }, { data: shopsData }] = res
+      setError(null)
       setDays(daysData || [])
       setShops(shopsData || [])
       setLoading(false)
     }
     load()
-  }, [])
+  }, [reloadKey])
 
+  if (error) return <ErrorBox error={error} onRetry={() => { setLoading(true); setReloadKey(k => k + 1) }} />
   if (loading) return (
     <div className="page" style={{ display:'flex', alignItems:'center', justifyContent:'center', minHeight:'60vh' }}>
       <div className="spinner" />
@@ -189,7 +197,10 @@ function DayDetail({ day, shops, stats }) {
               {shop?.name || '—'} — {s.quantity} шт
               {s.returns > 0 ? ` / ↩${s.returns}` : ''}
               {s.bonus > 0 ? ` / 🎁${s.bonus}` : ''}
-              {' '}× {fmtMoney(s.price)} <span style={{ color:'var(--muted)' }}>({s.payment_type})</span>
+              {' '}× {fmtMoney(s.price)}
+              {(Number(s.paid_cash) || 0) + (Number(s.paid_kaspi) || 0) > 0
+                ? <span style={{ color:'var(--muted)' }}> (получено {fmtMoney((Number(s.paid_cash) || 0) + (Number(s.paid_kaspi) || 0))})</span>
+                : net * s.price > 0 ? <span style={{ color:'var(--accent)' }}> (в долг)</span> : null}
             </span>
             <span style={{ color:'var(--green)', whiteSpace:'nowrap', marginLeft:8 }}>{fmtMoney(net * s.price)}</span>
           </Row>

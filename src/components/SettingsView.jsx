@@ -1,7 +1,18 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
+import { useAuth } from '../auth'
+import { ErrorBox, Modal } from '../ui'
 
 export default function SettingsView() {
+  const { isOwner } = useAuth()
+  if (!isOwner) return <CourierSettings />
+  return <OwnerSettings />
+}
+
+function OwnerSettings() {
+  const [staff, setStaff]                 = useState([])
+  const [loadError, setLoadError]         = useState(null)
+  const [reloadKey, setReloadKey]         = useState(0)
   const [shops, setShops]                 = useState([])
   const [categories, setCategories]       = useState([])
   const [materials, setMaterials]         = useState([])
@@ -18,12 +29,18 @@ export default function SettingsView() {
 
   useEffect(() => {
     async function load() {
-      const [{ data: sh }, { data: cats }, { data: mats }, { data: tpls }] = await Promise.all([
+      const res = await Promise.all([
         supabase.from('shops').select('*').order('sort_order'),
         supabase.from('expense_categories').select('*').order('name'),
         supabase.from('materials').select('*').order('sort_order'),
         supabase.from('expense_templates').select('*').order('sort_order'),
+        supabase.from('profiles').select('*').order('created_at'),
       ])
+      const err = res.find(r => r.error)?.error
+      if (err) { setLoadError(err); setLoading(false); return }
+      const [{ data: sh }, { data: cats }, { data: mats }, { data: tpls }, { data: people }] = res
+      setLoadError(null)
+      setStaff(people || [])
       setShops(sh || [])
       setCategories(cats || [])
       setMaterials(mats || [])
@@ -31,7 +48,7 @@ export default function SettingsView() {
       setLoading(false)
     }
     load()
-  }, [])
+  }, [reloadKey])
 
   function showToast(msg) { setToast(msg); setTimeout(() => setToast(''), 2000) }
 
@@ -45,8 +62,10 @@ export default function SettingsView() {
   }
   async function saveShopEdit() {
     if (!editShop?.name.trim()) return
-    await supabase.from('shops').update({ name: editShop.name, default_price: parseFloat(editShop.default_price) || 0 }).eq('id', editShop.id)
-    setShops(prev => prev.map(s => s.id === editShop.id ? { ...s, name: editShop.name, default_price: parseFloat(editShop.default_price) || 0 } : s))
+    const upd = { name: editShop.name, default_price: parseFloat(editShop.default_price) || 0, courier_id: editShop.courier_id || null }
+    const { error } = await supabase.from('shops').update(upd).eq('id', editShop.id)
+    if (error) { showToast('Ошибка: ' + error.message); return }
+    setShops(prev => prev.map(s => s.id === editShop.id ? { ...s, ...upd } : s))
     setEditShop(null); showToast('Сохранено')
   }
   async function deleteShop(id) {
@@ -120,6 +139,8 @@ export default function SettingsView() {
   const CAT_OPTIONS = ['Расходы', 'Зарплата', 'Закупы']
   const CAT_COLOR = { 'Расходы': 'var(--orange)', 'Зарплата': 'var(--blue)', 'Закупы': 'var(--purple)' }
 
+  const couriers = staff.filter(p => p.role === 'courier')
+  if (loadError) return <ErrorBox error={loadError} onRetry={() => { setLoading(true); setReloadKey(k => k + 1) }} />
   if (loading) return (
     <div className="page" style={{ display:'flex', alignItems:'center', justifyContent:'center', minHeight:'60vh' }}>
       <div className="spinner" />
@@ -136,6 +157,8 @@ export default function SettingsView() {
       <div className="header"><div style={{ fontSize:20, fontWeight:800 }}>Настройки</div></div>
 
       <div style={{ padding:'16px 16px 80px' }}>
+
+        <PeopleSection staff={staff} shops={shops} onChanged={() => setReloadKey(k => k + 1)} showToast={showToast} />
 
         {/* ── Магазины ── */}
         <STitle>🏪 Магазины</STitle>
@@ -155,19 +178,28 @@ export default function SettingsView() {
                       onChange={e => setEditShop({ ...editShop, default_price: e.target.value })} />
                   </div>
                 </div>
+                {couriers.length > 0 && (
+                  <div style={{ marginBottom:8 }}><Lbl>Кто возит</Lbl>
+                    <select className="select" value={editShop.courier_id || ''} onChange={e => setEditShop({ ...editShop, courier_id: e.target.value })}>
+                      <option value="">Я сам</option>
+                      {couriers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                )}
                 <Row2><Btn color="var(--green)" onClick={saveShopEdit}>Сохранить</Btn><Btn onClick={() => setEditShop(null)}>Отмена</Btn></Row2>
               </div>
             ) : (
               <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                 <div style={{ flex:1 }}>
                   <div style={{ fontSize:14, fontWeight:700 }}>{s.name}</div>
+                  {couriers.length > 0 && <div style={{ fontSize:11, color:'var(--muted)', marginTop:1 }}>🚚 {couriers.find(c => c.id === s.courier_id)?.name || 'Я сам'}</div>}
                   <div style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>
                     Цена: <span style={{ color: s.default_price ? 'var(--accent)' : 'var(--muted)', fontWeight:700 }}>
                       {s.default_price ? s.default_price + ' ₸' : 'не задана'}
                     </span>
                   </div>
                 </div>
-                <button onClick={() => setEditShop({ id:s.id, name:s.name, default_price: s.default_price || '' })} style={ib('var(--accent)')}>✏️</button>
+                <button onClick={() => setEditShop({ id:s.id, name:s.name, default_price: s.default_price || '', courier_id: s.courier_id || '' })} style={ib('var(--accent)')}>✏️</button>
                 <button onClick={() => deleteShop(s.id)} style={ib('var(--red)')}>🗑</button>
               </div>
             )}
@@ -306,6 +338,7 @@ export default function SettingsView() {
           <button className="btn-primary" onClick={addMaterial} style={{ width:'100%' }}>+ Добавить</button>
         </div>
 
+        <AccountSection />
       </div>
     </div>
   )
@@ -329,4 +362,166 @@ function Row2({ children }) {
 }
 function ib(color) {
   return { background:'none', border:'none', color, cursor:'pointer', fontSize:17, padding:'2px 5px', lineHeight:1 }
+}
+
+// ── Люди: развозчики ──────────────────────────────────────────────
+function PeopleSection({ staff, shops, onChanged, showToast }) {
+  const [assignFor, setAssignFor] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const [form, setForm] = useState({ name:'', login:'', password:'' })
+  const [editId, setEditId] = useState(null)
+  const [editName, setEditName] = useState('')
+  const [pwFor, setPwFor] = useState(null)
+  const [newPw, setNewPw] = useState('')
+
+  async function add() {
+    const login = form.login.trim().toLowerCase()
+    if (!form.name.trim() || !/^[a-z0-9_.-]{3,}$/.test(login)) { showToast('Логин — латиницей, от 3 символов'); return }
+    if (form.password.length < 6) { showToast('Пароль минимум 6 символов'); return }
+    const { error } = await supabase.rpc('create_staff', { p_login: login, p_name: form.name.trim(), p_password: form.password })
+    if (error) { showToast(error.message); return }
+    setAdding(false); setForm({ name:'', login:'', password:'' }); showToast('Развозчик добавлен'); onChanged()
+  }
+  async function rename(id) {
+    if (!editName.trim()) return
+    const { error } = await supabase.from('profiles').update({ name: editName.trim() }).eq('id', id)
+    if (error) { showToast(error.message); return }
+    setEditId(null); showToast('Сохранено'); onChanged()
+  }
+  async function setPassword(id) {
+    if (newPw.length < 6) { showToast('Пароль минимум 6 символов'); return }
+    const { error } = await supabase.rpc('set_staff_password', { p_user: id, p_password: newPw })
+    if (error) { showToast(error.message); return }
+    setPwFor(null); setNewPw(''); showToast('Пароль изменён')
+  }
+
+  return (
+    <>
+      {assignFor && <AssignShops courier={assignFor} shops={shops} staff={staff} showToast={showToast}
+        onClose={changed => { setAssignFor(null); if (changed) onChanged() }} />}
+      <STitle>👥 Люди</STitle>
+      {staff.map(p => (
+        <div className="card" key={p.id}>
+          {editId === p.id ? (
+            <div style={{ display:'flex', gap:8 }}>
+              <input className="input" value={editName} autoFocus onChange={e => setEditName(e.target.value)} onKeyDown={e => e.key === 'Enter' && rename(p.id)} />
+              <Btn color="var(--green)" onClick={() => rename(p.id)}>OK</Btn>
+            </div>
+          ) : (
+            <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+              <div style={{ flex:1 }}>
+                <div style={{ fontSize:14, fontWeight:700 }}>{p.role === 'owner' ? '👑 ' : '🚚 '}{p.name}</div>
+                <div style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>логин: <b>{p.login}</b> · {p.role === 'owner' ? 'владелец, видит всё' : 'видит только свои магазины'}</div>
+              </div>
+              <button onClick={() => { setEditId(p.id); setEditName(p.name) }} style={ib('var(--accent)')}>✏️</button>
+              {p.role === 'courier' && <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setNewPw('') }} style={ib('var(--blue)')}>🔑</button>}
+            </div>
+          )}
+          {p.role === 'courier' && editId !== p.id && (
+            <button className="btn btn-ghost" style={{ width:'100%', marginTop:8, padding:9, fontSize:13 }} onClick={() => setAssignFor(p)}>
+              🏪 Магазины: {shops.filter(s => s.courier_id === p.id).length} — выбрать
+            </button>
+          )}
+          {pwFor === p.id && (
+            <div style={{ display:'flex', gap:8, marginTop:8 }}>
+              <input className="input" placeholder="Новый пароль (от 6 цифр)" inputMode="numeric" value={newPw} onChange={e => setNewPw(e.target.value)} />
+              <Btn color="var(--green)" onClick={() => setPassword(p.id)}>Задать</Btn>
+            </div>
+          )}
+        </div>
+      ))}
+      {adding ? (
+        <div className="card" style={{ border:'1px dashed var(--border)' }}>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8, marginBottom:8 }}>
+            <div><Lbl>Имя</Lbl><input className="input" value={form.name} placeholder="Ерлан" onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></div>
+            <div><Lbl>Логин</Lbl><input className="input" value={form.login} placeholder="erlan" autoCapitalize="none" onChange={e => setForm(f => ({ ...f, login: e.target.value }))} /></div>
+            <div><Lbl>Пароль</Lbl><input className="input" value={form.password} placeholder="123456" inputMode="numeric" onChange={e => setForm(f => ({ ...f, password: e.target.value }))} /></div>
+          </div>
+          <Row2><Btn color="var(--green)" onClick={add}>Добавить</Btn><Btn onClick={() => setAdding(false)}>Отмена</Btn></Row2>
+        </div>
+      ) : (
+        <button className="btn btn-ghost" style={{ width:'100%', marginBottom:4 }} onClick={() => setAdding(true)}>+ Добавить развозчика</button>
+      )}
+      <div style={{ fontSize:12, color:'var(--muted)', margin:'6px 2px 20px' }}>
+        Чтобы закрепить магазин за развозчиком — нажми ✏️ у магазина ниже и выбери «Кто возит».
+      </div>
+    </>
+  )
+}
+
+// ── Мой аккаунт: смена пароля и выход ─────────────────────────────
+function AccountSection() {
+  const { profile, signOut } = useAuth()
+  const [pw, setPw] = useState('')
+  const [msg, setMsg] = useState('')
+  async function change() {
+    if (pw.length < 6) { setMsg('Минимум 6 символов'); return }
+    const { error } = await supabase.auth.updateUser({ password: pw })
+    setMsg(error ? 'Ошибка: ' + error.message : 'Пароль изменён ✓'); if (!error) setPw('')
+  }
+  return (
+    <>
+      <STitle style={{ marginTop:24 }}>🔐 Мой аккаунт</STitle>
+      <div className="card">
+        <div style={{ fontSize:14, fontWeight:700, marginBottom:2 }}>{profile?.name}</div>
+        <div style={{ fontSize:12, color:'var(--muted)', marginBottom:10 }}>логин: <b>{profile?.login}</b></div>
+        <Lbl>Новый пароль</Lbl>
+        <div style={{ display:'flex', gap:8, marginBottom:6 }}>
+          <input className="input" type="password" inputMode="numeric" value={pw} onChange={e => setPw(e.target.value)} placeholder="от 6 символов" />
+          <Btn color="var(--accent)" onClick={change}>Сменить</Btn>
+        </div>
+        {msg && <div style={{ fontSize:12, color: msg.includes('✓') ? 'var(--green)' : 'var(--red)' }}>{msg}</div>}
+      </div>
+      <button className="btn btn-ghost" style={{ width:'100%', color:'var(--red)', marginTop:4 }} onClick={() => confirm('Выйти из аккаунта?') && signOut()}>Выйти</button>
+    </>
+  )
+}
+
+function CourierSettings() {
+  return (
+    <div className="page fade-in">
+      <div className="header"><div style={{ fontSize:20, fontWeight:800 }}>Профиль</div></div>
+      <div style={{ padding:'0 16px 80px' }}><AccountSection /></div>
+    </div>
+  )
+}
+
+// Выбор магазинов развозчика галочками
+function AssignShops({ courier, shops, staff, onClose, showToast }) {
+  const [sel, setSel] = useState(() => new Set(shops.filter(s => s.courier_id === courier.id).map(s => s.id)))
+  const [busy, setBusy] = useState(false)
+  const nameOf = id => staff.find(p => p.id === id)?.name
+  function toggle(id) { setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n }) }
+  async function save() {
+    setBusy(true)
+    const add = shops.filter(s => sel.has(s.id) && s.courier_id !== courier.id).map(s => s.id)
+    const remove = shops.filter(s => !sel.has(s.id) && s.courier_id === courier.id).map(s => s.id)
+    const r1 = add.length ? await supabase.from('shops').update({ courier_id: courier.id }).in('id', add) : {}
+    const r2 = remove.length ? await supabase.from('shops').update({ courier_id: null }).in('id', remove) : {}
+    setBusy(false)
+    const err = r1.error || r2.error
+    if (err) { showToast('Ошибка: ' + err.message); return }
+    showToast('Сохранено'); onClose(true)
+  }
+  return (
+    <Modal onClose={() => onClose(false)}>
+      <div style={{ fontSize:17, fontWeight:800, marginBottom:4 }}>Магазины: {courier.name}</div>
+      <div style={{ fontSize:12, color:'var(--muted)', marginBottom:12 }}>Отметь, какие магазины он возит. Выбрано: {sel.size}</div>
+      <div style={{ marginBottom:14 }}>
+        {shops.map(s => {
+          const other = s.courier_id && s.courier_id !== courier.id ? nameOf(s.courier_id) : null
+          return (
+            <label key={s.id} className="plain-row" style={{ cursor:'pointer' }}>
+              <span>{s.name}{other && <span style={{ fontSize:11, color:'var(--muted)' }}> · сейчас у {other}</span>}</span>
+              <input type="checkbox" checked={sel.has(s.id)} onChange={() => toggle(s.id)} style={{ width:20, height:20, accentColor:'#f5a623' }} />
+            </label>
+          )
+        })}
+      </div>
+      <div style={{ display:'flex', gap:8, position:'sticky', bottom:0, background:'var(--bg2)', paddingTop:8 }}>
+        <button className="btn btn-ghost" style={{ flex:1 }} onClick={() => onClose(false)}>Отмена</button>
+        <button className="btn btn-primary" style={{ flex:2 }} disabled={busy} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
+      </div>
+    </Modal>
+  )
 }

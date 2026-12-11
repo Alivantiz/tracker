@@ -1,5 +1,37 @@
-export function todayStr() {
-  return new Date().toISOString().slice(0, 10)
+// Дата в местном времени (раньше бралась по UTC — до 5 утра показывался вчерашний день)
+export function localDateStr(d) {
+  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+  return z.toISOString().slice(0, 10)
+}
+export function todayStr() { return localDateStr(new Date()) }
+export function dateAdd(str, days) {
+  const d = new Date(str + 'T00:00:00')
+  d.setDate(d.getDate() + days)
+  return localDateStr(d)
+}
+export function dateLong(str) {
+  return new Date(str + 'T00:00:00').toLocaleDateString('ru-RU', { day:'numeric', month:'long', year:'numeric' })
+}
+export function dateShort(str) {
+  return new Date(str + 'T00:00:00').toLocaleDateString('ru-RU', { day:'numeric', month:'short' })
+}
+export function daysBetween(a, b) {
+  return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000)
+}
+
+// Сумма продажи = (продано − возврат) × цена
+export function saleValue(s) {
+  return ((Number(s?.quantity) || 0) - (Number(s?.returns) || 0)) * (Number(s?.price) || 0)
+}
+export function salePaid(s) {
+  return (Number(s?.paid_cash) || 0) + (Number(s?.paid_kaspi) || 0)
+}
+export const CATS = ['📦 Закупы', '💸 Расходы', '👷 Зарплата']
+export const CAT_COLOR = { '📦 Закупы':'var(--purple)', '💸 Расходы':'var(--orange)', '👷 Зарплата':'var(--blue)' }
+export function expensesByCat(expenses) {
+  const out = { '📦 Закупы':0, '💸 Расходы':0, '👷 Зарплата':0 }
+  ;(expenses || []).forEach(e => { const c = e.category || '💸 Расходы'; out[c] = (out[c] || 0) + (Number(e.amount) || 0) })
+  return out
 }
 
 export function fmtDate(d) {
@@ -10,7 +42,7 @@ export function fmtDate(d) {
 
 export function fmtMoney(n) {
   const num = Number(n || 0)
-  return num.toLocaleString('ru-KZ') + ' ₸'
+  return Math.round(num).toLocaleString('ru-RU') + ' ₸'
 }
 
 export function fmtMonthLabel(ym) {
@@ -22,7 +54,7 @@ export function fmtMonthLabel(ym) {
 
 export function calcDayStats(sales, expenses, purchases, salaries) {
   let sold = 0, returns = 0, bonus = 0, revenue = 0
-  let byPayment = { 'Наличка': 0, 'Каспи': 0 }
+  let byPayment = { 'Наличка': 0, 'Каспи': 0 }   // фактически получено в этот день
 
   ;(sales || []).forEach(s => {
     const q = Number(s.quantity) || 0
@@ -35,14 +67,13 @@ export function calcDayStats(sales, expenses, purchases, salaries) {
     returns += r
     bonus += b
     revenue += sum
-    const pt = s.payment_type || 'Наличка'
-    if (byPayment[pt] !== undefined) byPayment[pt] += sum
-    else byPayment[pt] = (byPayment[pt] || 0) + sum
+    byPayment['Наличка'] += Number(s.paid_cash) || 0
+    byPayment['Каспи']   += Number(s.paid_kaspi) || 0
   })
 
-  const totalExpenses  = (expenses  || []).reduce((a, e) => a + (e.amount || 0), 0)
-  const totalPurchases = (purchases || []).reduce((a, e) => a + (e.amount || 0), 0)
-  const totalSalaries  = (salaries  || []).reduce((a, e) => a + (e.amount || 0), 0)
+  const totalExpenses  = (expenses  || []).reduce((a, e) => a + (Number(e.amount) || 0), 0)
+  const totalPurchases = (purchases || []).reduce((a, e) => a + (Number(e.amount) || 0), 0)
+  const totalSalaries  = (salaries  || []).reduce((a, e) => a + (Number(e.amount) || 0), 0)
   const totalCosts = totalExpenses + totalPurchases + totalSalaries
 
   const net = sold - returns
@@ -53,6 +84,7 @@ export function calcDayStats(sales, expenses, purchases, salaries) {
     given: sold + bonus + returns, // выдано свежих с рук = продано + бонус + возврат (возврат = свежая замена старым; старые списываются)
     revenue,
     byPayment,
+    received: byPayment['Наличка'] + byPayment['Каспи'],
     // деньги
     totalExpenses, totalPurchases, totalSalaries, totalCosts,
     profit: revenue - totalCosts

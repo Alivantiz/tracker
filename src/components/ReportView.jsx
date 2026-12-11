@@ -1,0 +1,296 @@
+import { useState } from 'react'
+import { supabase, must, fetchAll } from '../supabase'
+import { Loading, ErrorBox, useLoad, Row, Tile, Chips } from '../ui'
+import {
+  todayStr, dateAdd, localDateStr, fmtMoney, fmtDate, dateShort, fmtMonthLabel,
+  saleValue, salePaid, CATS, CAT_COLOR, expensesByCat,
+} from '../utils'
+
+const PERIODS = [
+  { value:'day', label:'День' }, { value:'week', label:'Неделя' },
+  { value:'month', label:'Месяц' }, { value:'year', label:'Год' },
+]
+
+function rangeFor(period, anchor) {
+  const d = new Date(anchor + 'T00:00:00')
+  if (period === 'day') return [anchor, anchor]
+  if (period === 'week') {
+    const wd = (d.getDay() + 6) % 7 // понедельник = 0
+    const from = dateAdd(anchor, -wd)
+    return [from, dateAdd(from, 6)]
+  }
+  if (period === 'month') {
+    return [localDateStr(new Date(d.getFullYear(), d.getMonth(), 1)), localDateStr(new Date(d.getFullYear(), d.getMonth() + 1, 0))]
+  }
+  return [`${d.getFullYear()}-01-01`, `${d.getFullYear()}-12-31`]
+}
+function shiftAnchor(period, anchor, dir) {
+  const d = new Date(anchor + 'T00:00:00')
+  if (period === 'day') return dateAdd(anchor, dir)
+  if (period === 'week') return dateAdd(anchor, 7 * dir)
+  if (period === 'month') return localDateStr(new Date(d.getFullYear(), d.getMonth() + dir, 1))
+  return localDateStr(new Date(d.getFullYear() + dir, 0, 1))
+}
+function rangeLabel(period, [from, to]) {
+  if (period === 'day') return fmtDate(from)
+  if (period === 'week') return `${dateShort(from)} – ${dateShort(to)}`
+  if (period === 'month') return fmtMonthLabel(from.slice(0, 7))
+  return from.slice(0, 4) + ' год'
+}
+const PREV_LABEL = { day:'к вчера', week:'к прошлой неделе', month:'к прошлому месяцу', year:'к прошлому году' }
+
+async function loadRange(from, to) {
+  const [days, payments] = await Promise.all([
+    fetchAll(() => supabase.from('days')
+      .select('id,date,baked,sales(shop_id,quantity,returns,bonus,price,paid_cash,paid_kaspi),expenses(amount,category)')
+      .gte('date', from).lte('date', to).order('date')),
+    fetchAll(() => supabase.from('payments').select('shop_id,date,amount,method,kind').gte('date', from).lte('date', to)),
+  ])
+  return { days, payments }
+}
+
+function summarize({ days, payments }) {
+  const t = { baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
+  CATS.forEach(c => { t.byCat[c] = 0 })
+  days.forEach(d => {
+    let dayRev = 0
+    t.baked += d.baked || 0
+    d.sales.forEach(s => {
+      const v = saleValue(s)
+      t.sold += s.quantity || 0; t.returns += s.returns || 0; t.bonus += s.bonus || 0
+      t.revenue += v; dayRev += v
+      t.cash += Number(s.paid_cash) || 0; t.kaspi += Number(s.paid_kaspi) || 0
+      const b = t.byShop[s.shop_id] ||= { qty:0, returns:0, revenue:0, paid:0 }
+      b.qty += s.quantity || 0; b.returns += s.returns || 0; b.revenue += v; b.paid += salePaid(s)
+    })
+    const cats = expensesByCat(d.expenses)
+    const dayCosts = Object.values(cats).reduce((a, b) => a + b, 0)
+    Object.entries(cats).forEach(([c, v]) => { t.byCat[c] = (t.byCat[c] || 0) + v })
+    t.costs += dayCosts
+    if (dayRev || dayCosts) t.byDay.push({ date: d.date, revenue: dayRev, costs: dayCosts, profit: dayRev - dayCosts })
+  })
+  payments.filter(p => p.kind !== 'adjust').forEach(p => {
+    if (p.method === 'Каспи') t.kaspi += Number(p.amount) || 0
+    else t.cash += Number(p.amount) || 0
+    const b = t.byShop[p.shop_id] ||= { qty:0, returns:0, revenue:0, paid:0 }
+    b.paid += Number(p.amount) || 0
+  })
+  t.received = t.cash + t.kaspi
+  t.profit = t.revenue - t.costs
+  t.net = t.sold - t.returns
+  return t
+}
+
+export default function ReportView() {
+  const [period, setPeriod] = useState('week')
+  const [anchor, setAnchor] = useState(todayStr())
+  const [allShops, setAllShops] = useState(false)
+  const range = rangeFor(period, anchor)
+  const prevRange = rangeFor(period, shiftAnchor(period, anchor, -1))
+  const isCurrent = range[1] >= todayStr()
+
+  const refs = useLoad(async () => {
+    const [shops, staff, balances] = await Promise.all([
+      must(supabase.from('shops').select('id,name,courier_id').order('sort_order')),
+      must(supabase.from('profiles').select('id,name,role').order('created_at')),
+      must(supabase.rpc('shop_balances')),
+    ])
+    return { shops, staff, balances }
+  }, [])
+  const q = useLoad(async () => {
+    const [cur, prev] = await Promise.all([loadRange(...range), loadRange(...prevRange)])
+    return { cur: summarize(cur), prev: summarize(prev) }
+  }, [range[0], range[1]])
+
+  if (refs.error || q.error) return <ErrorBox error={refs.error || q.error} onRetry={() => { refs.reload(); q.reload() }} />
+
+  return (
+    <div className="page fade-in">
+      <div className="header">
+        <div style={{ fontSize:20, fontWeight:800, marginBottom:10 }}>Отчёт</div>
+        <Chips options={PERIODS} value={period} onChange={p => { setPeriod(p); setAnchor(todayStr()) }} />
+        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+          <button className="nav-arrow" onClick={() => setAnchor(a => shiftAnchor(period, a, -1))}>‹</button>
+          <div className="date-pill" style={{ flex:1 }}>{rangeLabel(period, range)}</div>
+          <button className="nav-arrow" disabled={isCurrent} style={{ opacity: isCurrent ? .25 : 1 }} onClick={() => setAnchor(a => shiftAnchor(period, a, 1))}>›</button>
+        </div>
+      </div>
+
+      {(q.loading || refs.loading || !q.data || !refs.data) ? <Loading /> : (
+        <ReportBody period={period} t={q.data.cur} prev={q.data.prev} refs={refs.data} allShops={allShops} setAllShops={setAllShops} />
+      )}
+    </div>
+  )
+}
+
+function Delta({ cur, prev, period, invert }) {
+  if (!prev) return null
+  const diff = cur - prev
+  const pct = Math.round((diff / Math.abs(prev)) * 100)
+  if (!isFinite(pct) || pct === 0) return null
+  const good = invert ? diff < 0 : diff > 0
+  return (
+    <span style={{ fontSize:12, fontWeight:700, color: good ? 'var(--green)' : 'var(--red)' }}>
+      {diff > 0 ? '▲' : '▼'} {Math.abs(pct)}% <span style={{ color:'var(--muted)', fontWeight:500 }}>{PREV_LABEL[period]}</span>
+    </span>
+  )
+}
+
+function ReportBody({ period, t, prev, refs, allShops, setAllShops }) {
+  const { shops, staff, balances } = refs
+  const couriers = staff.filter(p => p.role === 'courier')
+  const debtNow = balances.reduce((a, b) => a + Math.max(0, Number(b.debt) || 0), 0)
+  const debtChange = t.revenue - t.received
+  const empty = t.revenue === 0 && t.costs === 0 && t.received === 0
+
+  if (empty) return <div className="empty" style={{ paddingTop:60 }}>📭 За этот период записей нет</div>
+
+  const costPerPiece = t.baked > 0 ? t.costs / t.baked : 0
+  const avgPrice = t.net > 0 ? t.revenue / t.net : 0
+  const shopRows = shops.map(s => ({ shop: s, ...(t.byShop[s.id] || { qty:0, returns:0, revenue:0, paid:0 }) }))
+    .filter(r => r.qty || r.revenue || r.paid).sort((a, b) => b.revenue - a.revenue)
+  const groups = [{ id:null, name:'Мои магазины' }, ...couriers].map(g => {
+    const ids = shops.filter(s => g.id ? s.courier_id === g.id : !s.courier_id || !couriers.find(c => c.id === s.courier_id)).map(s => s.id)
+    const agg = ids.reduce((a, id) => {
+      const b = t.byShop[id]; if (b) { a.qty += b.qty - b.returns; a.revenue += b.revenue; a.paid += b.paid }
+      const bal = balances.find(x => x.shop_id === id); a.debt += Math.max(0, Number(bal?.debt) || 0)
+      return a
+    }, { qty:0, revenue:0, paid:0, debt:0 })
+    return { ...g, ...agg, count: ids.length }
+  }).filter(g => g.count > 0)
+
+  return (
+    <div style={{ padding:'12px 12px 0' }}>
+      {/* Главное */}
+      <div className={'profit-card ' + (t.profit >= 0 ? 'positive' : 'negative')} style={{ marginBottom:10 }}>
+        <div className="tile-label">💰 Прибыль</div>
+        <div style={{ fontSize:30, fontWeight:800, color: t.profit >= 0 ? 'var(--green)' : 'var(--red)', lineHeight:1.15 }}>{fmtMoney(t.profit)}</div>
+        <div style={{ fontSize:12, color:'var(--muted)', margin:'2px 0 4px' }}>продажи {fmtMoney(t.revenue)} − расходы {fmtMoney(t.costs)}</div>
+        <Delta cur={t.profit} prev={prev.profit} period={period} />
+      </div>
+
+      {t.byDay.length > 1 && <ProfitChart data={t.byDay} period={period} />}
+
+      {/* Деньги */}
+      <div className="section-title">💵 Деньги</div>
+      <div className="grid2">
+        <Tile label="Продано на" value={fmtMoney(t.revenue)} color="var(--blue)" />
+        <Tile label="Получено" value={fmtMoney(t.received)} sub={`нал ${fmtMoney(t.cash)} · Каспи ${fmtMoney(t.kaspi)}`} />
+        <Tile label={debtChange >= 0 ? 'Ушло в долг' : 'Вернули долгов'} value={fmtMoney(Math.abs(debtChange))} color={debtChange > 0 ? 'var(--accent)' : 'var(--green)'} />
+        <Tile label="Долги сейчас" value={fmtMoney(debtNow)} color={debtNow > 0 ? 'var(--accent)' : 'var(--green)'} />
+      </div>
+
+      {/* Расходы */}
+      <div className="section-title">📉 Расходы <span style={{ marginLeft:'auto' }}>{fmtMoney(t.costs)}</span></div>
+      <div className="card">
+        {CATS.map(c => {
+          const v = t.byCat[c] || 0
+          const pct = t.revenue > 0 ? Math.round(v / t.revenue * 100) : 0
+          return (
+            <div key={c} style={{ marginBottom:8 }}>
+              <div style={{ display:'flex', justifyContent:'space-between', fontSize:13, marginBottom:3 }}>
+                <span>{c}</span>
+                <span><b>{fmtMoney(v)}</b>{t.revenue > 0 && <span style={{ color:'var(--muted)' }}> · {pct}% от продаж</span>}</span>
+              </div>
+              <div className="progress"><div style={{ width: Math.min(100, t.costs ? v / t.costs * 100 : 0) + '%', background: CAT_COLOR[c] }} /></div>
+            </div>
+          )
+        })}
+        <Delta cur={t.costs} prev={prev.costs} period={period} invert />
+      </div>
+
+      {/* Штуки */}
+      <div className="section-title">🥖 Лепёшки</div>
+      <div className="grid2">
+        <Tile label="Испечено" value={`${t.baked} шт`} />
+        <Tile label="Продано (чистые)" value={`${t.net} шт`} sub={t.sold ? `возврат ${t.returns} шт · ${Math.round(t.returns / t.sold * 100)}%` : null} />
+        {t.bonus > 0 && <Tile label="🎁 Бонус" value={`${t.bonus} шт`} color="var(--accent)" />}
+        {costPerPiece > 0 && <Tile label="Расход на 1 лепёшку" value={fmtMoney(costPerPiece)} sub={avgPrice ? `продаём в среднем по ${fmtMoney(avgPrice)}` : null} />}
+      </div>
+
+      {/* По развозчикам */}
+      {groups.length > 1 && (
+        <>
+          <div className="section-title">🚚 По развозчикам</div>
+          {groups.map(g => (
+            <div key={g.id || 'own'} className="card">
+              <div style={{ display:'flex', justifyContent:'space-between', marginBottom:4 }}>
+                <b>{g.name}</b><span style={{ color:'var(--muted)', fontSize:12 }}>{g.count} маг.</span>
+              </div>
+              <Row label="Продано" value={`${g.qty} шт · ${fmtMoney(g.revenue)}`} />
+              <Row label="Собрано денег" value={fmtMoney(g.paid)} />
+              <Row label="Долг их магазинов сейчас" value={fmtMoney(g.debt)} valColor={g.debt > 0 ? 'var(--accent)' : 'var(--green)'} />
+            </div>
+          ))}
+        </>
+      )}
+
+      {/* По магазинам */}
+      <div className="section-title">🏪 По магазинам</div>
+      <div className="card" style={{ padding:'6px 12px' }}>
+        <div className="shop-table head"><span>Магазин</span><span>шт</span><span>возвр.</span><span>сумма</span></div>
+        {(allShops ? shopRows : shopRows.slice(0, 10)).map(r => (
+          <div key={r.shop.id} className="shop-table">
+            <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{r.shop.name}</span>
+            <span>{r.qty - r.returns}</span>
+            <span style={{ color: r.qty && r.returns / r.qty > 0.1 ? 'var(--red)' : 'var(--muted)' }}>{r.qty ? Math.round(r.returns / r.qty * 100) + '%' : '—'}</span>
+            <span style={{ fontWeight:700 }}>{fmtMoney(r.revenue)}</span>
+          </div>
+        ))}
+        {shopRows.length > 10 && (
+          <button className="link-btn" style={{ margin:'8px 0' }} onClick={() => setAllShops(!allShops)}>
+            {allShops ? 'Свернуть' : `Показать все (${shopRows.length})`}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Столбики прибыли по дням (по месяцам — для года). Нажми на столбик — увидишь цифры.
+function ProfitChart({ data, period }) {
+  const [sel, setSel] = useState(null)
+  let points = data
+  if (period === 'year') {
+    const m = {}
+    data.forEach(d => { const k = d.date.slice(0, 7); const x = m[k] ||= { date: k, revenue:0, costs:0, profit:0 }; x.revenue += d.revenue; x.costs += d.costs; x.profit += d.profit })
+    points = Object.values(m)
+  }
+  const max = Math.max(1, ...points.map(p => Math.abs(p.profit)))
+  const hasNeg = points.some(p => p.profit < 0)
+  const H = 110, zero = hasNeg ? H / 2 : H
+  const label = p => period === 'year' ? fmtMonthLabel(p.date) : fmtDate(p.date)
+  const s = sel != null ? points[sel] : null
+
+  return (
+    <div className="card" style={{ padding:'12px 12px 8px', marginBottom:4 }}>
+      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:8, minHeight:32 }}>
+        <span style={{ color:'var(--muted)' }}>Прибыль {period === 'year' ? 'по месяцам' : 'по дням'}</span>
+        {s && (
+          <span style={{ textAlign:'right' }}>
+            <b>{label(s)}</b>: <b style={{ color: s.profit >= 0 ? 'var(--green)' : 'var(--red)' }}>{fmtMoney(s.profit)}</b><br />
+            <span style={{ color:'var(--muted)' }}>продажи {fmtMoney(s.revenue)} · расходы {fmtMoney(s.costs)}</span>
+          </span>
+        )}
+      </div>
+      <div style={{ position:'relative', height:H, display:'flex', alignItems:'stretch', gap:2 }}>
+        <div style={{ position:'absolute', left:0, right:0, top:zero, borderTop:'1px solid var(--border)' }} />
+        {points.map((p, i) => {
+          const h = Math.max(2, Math.abs(p.profit) / max * (hasNeg ? H / 2 : H))
+          const pos = p.profit >= 0
+          return (
+            <button key={p.date} onClick={() => setSel(sel === i ? null : i)} aria-label={`${label(p)}: ${fmtMoney(p.profit)}`}
+              style={{ flex:1, position:'relative', background:'none', border:'none', padding:0, cursor:'pointer' }}>
+              <div style={{ position:'absolute', left:'12%', right:'12%', height:h,
+                top: pos ? zero - h : zero, borderRadius: pos ? '4px 4px 0 0' : '0 0 4px 4px',
+                background: pos ? 'var(--green)' : 'var(--red)', opacity: sel == null || sel === i ? 1 : .35 }} />
+            </button>
+          )
+        })}
+      </div>
+      <div style={{ display:'flex', justifyContent:'space-between', fontSize:10, color:'var(--muted)', marginTop:4 }}>
+        <span>{label(points[0])}</span><span>{label(points[points.length - 1])}</span>
+      </div>
+    </div>
+  )
+}
