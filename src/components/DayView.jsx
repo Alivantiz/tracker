@@ -222,7 +222,7 @@ export default function DayView() {
         {isOwner && (
           <div style={{ display:'flex', gap:4 }}>
             {[{ key:'shops', label:`🏪 Магазины ${doneCount}/${myShops.length}` }, { key:'expenses', label:`💸 Расходы${expenses.length ? ` (${expenses.length})` : ''}` }].map(t => (
-              <button key={t.key} onClick={() => setTab(t.key)} className={'seg' + (tab === t.key ? ' active' : '')}>{t.label}</button>
+              <button key={t.key} onClick={() => { setTab(t.key); window.scrollTo(0, 0) }} className={'seg' + (tab === t.key ? ' active' : '')}>{t.label}</button>
             ))}
           </div>
         )}

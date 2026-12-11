@@ -254,3 +254,14 @@ body { padding-top: env(safe-area-inset-top); }
 .shop-table:last-of-type { border-bottom: none; }
 .section-title > span:not(:first-child) { margin-left: auto; }
 .nav-btn .icon { font-size: 21px; }
+
+/* iPhone: шрифт в полях ≥16px, иначе Safari приближает страницу при нажатии (экран «прыгает») */
+input, select, textarea { font-size: 16px; }
+.input, .select { font-size: 16px !important; }
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: 16px !important; }
+  .stepper input { font-size: 17px !important; }
+  .input.big { font-size: 20px !important; }
+}
+/* пока открыта клавиатура — прячем нижнее меню, чтобы оно не прыгало над клавиатурой */
+body.kb .nav { display: none; }

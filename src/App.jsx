@@ -44,7 +44,7 @@ function Shell() {
       {tab === 'settings' && <SettingsView />}
       <nav className="nav">
         {tabs.map(t => (
-          <button key={t.key} className={`nav-btn ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>
+          <button key={t.key} className={`nav-btn ${tab === t.key ? 'active' : ''}`} onClick={() => { setTab(t.key); window.scrollTo(0, 0) }}>
             <span className="icon">{t.icon}</span>{t.label}
           </button>
         ))}
