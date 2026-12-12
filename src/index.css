@@ -164,7 +164,7 @@ button.row:active { background: var(--surface-2); }
 .pay-line.due { color: var(--accent); }
 
 /* таблица магазинов в отчёте */
-.table-row { display: grid; grid-template-columns: 1fr 44px 52px 96px; gap: 8px; padding: 10px 16px; font-size: 14px; align-items: center; }
+.table-row { display: grid; grid-template-columns: 1fr 40px 84px 84px; gap: 8px; padding: 10px 16px; font-size: 14px; align-items: center; }
 .table-row + .table-row { border-top: 1px solid var(--line); }
 .table-row > span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .table-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -206,3 +206,4 @@ body.kb .toast { bottom: 12px; }
 .sheet-actions > .btn { flex: 1; } .sheet-actions > .btn-primary { flex: 2; }
 .row.link { padding: 12px 16px; min-height: 48px; justify-content: flex-start; }
 .sheet-actions > .btn-row { flex: 1; } .btn-row > .btn-primary { flex: 2; }
+a.btn { text-decoration: none; }

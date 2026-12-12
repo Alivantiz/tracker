@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { supabase, must, fetchAll } from '../supabase'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Share, Check } from 'lucide-react'
 import { Loading, ErrorBox, useLoad, KV, Stat, Segmented } from '../ui'
 import {
   todayStr, dateAdd, localDateStr, fmtMoney, fmtDate, dateShort, fmtMonthLabel,
@@ -61,8 +61,8 @@ function summarize({ days, payments }) {
       t.sold += s.quantity || 0; t.returns += s.returns || 0; t.bonus += s.bonus || 0
       t.revenue += v; dayRev += v
       t.cash += Number(s.paid_cash) || 0; t.kaspi += Number(s.paid_kaspi) || 0
-      const b = t.byShop[s.shop_id] ||= { qty:0, returns:0, revenue:0, paid:0 }
-      b.qty += s.quantity || 0; b.returns += s.returns || 0; b.revenue += v; b.paid += salePaid(s)
+      const b = t.byShop[s.shop_id] ||= { qty:0, returns:0, bonus:0, revenue:0, paid:0 }
+      b.qty += s.quantity || 0; b.returns += s.returns || 0; b.bonus += s.bonus || 0; b.revenue += v; b.paid += salePaid(s)
     })
     const cats = expensesByCat(d.expenses)
     const dayCosts = Object.values(cats).reduce((a, b) => a + b, 0)
@@ -73,12 +73,15 @@ function summarize({ days, payments }) {
   payments.filter(p => p.kind !== 'adjust').forEach(p => {
     if (p.method === 'Каспи') t.kaspi += Number(p.amount) || 0
     else t.cash += Number(p.amount) || 0
-    const b = t.byShop[p.shop_id] ||= { qty:0, returns:0, revenue:0, paid:0 }
+    const b = t.byShop[p.shop_id] ||= { qty:0, returns:0, bonus:0, revenue:0, paid:0 }
     b.paid += Number(p.amount) || 0
   })
   t.received = t.cash + t.kaspi
   t.profit = t.revenue - t.costs
   t.net = t.sold - t.returns
+  t.given = t.sold + t.bonus + t.returns          // выдано с рук: продано + бонус + замена возвратов
+  t.pieces = t.given || t.baked                    // все расходы делим на выданные штуки: непроданное тоже ложится в цену
+  t.cpp = t.pieces > 0 ? t.costs / t.pieces : 0    // себестоимость одной лепёшки
   return t
 }
 
@@ -111,6 +114,7 @@ export default function ReportView() {
         <div style={{ display:'flex', alignItems:'center', gap:4, marginTop:8 }}>
           <button className="icon-btn" onClick={() => setAnchor(a => shiftAnchor(period, a, -1))} aria-label="Назад"><ChevronLeft size={20} strokeWidth={1.75} /></button>
           <div style={{ flex:1, textAlign:'center', fontSize:16, fontWeight:600 }}>{rangeLabel(period, range)}</div>
+          <ShareButton period={period} range={range} data={q.data} />
           <button className="icon-btn" disabled={isCurrent} style={{ opacity: isCurrent ? .3 : 1 }} onClick={() => setAnchor(a => shiftAnchor(period, a, 1))} aria-label="Вперёд"><ChevronRight size={20} strokeWidth={1.75} /></button>
         </div>
       </div>
@@ -132,16 +136,22 @@ function Delta({ cur, prev, period, invert }) {
 
 function ReportBody({ period, range, t, prev, refs }) {
   const [allShops, setAllShops] = useState(false)
+  const [sortBy, setSortBy] = useState('profit')
   const { shops, staff, balances } = refs
   const couriers = staff.filter(p => p.role === 'courier')
   const debtNow = balances.reduce((a, b) => a + Math.max(0, Number(b.debt) || 0), 0)
   const debtChange = t.revenue - t.received
   if (t.revenue === 0 && t.costs === 0 && t.received === 0) return <div className="empty">За этот период записей нет</div>
 
-  const costPerPiece = t.baked > 0 ? t.costs / t.baked : 0
+  const cpp = t.cpp
   const avgPrice = t.net > 0 ? t.revenue / t.net : 0
-  const shopRows = shops.map(s => ({ shop: s, ...(t.byShop[s.id] || { qty:0, returns:0, revenue:0, paid:0 }) }))
-    .filter(r => r.qty || r.revenue || r.paid).sort((a, b) => b.revenue - a.revenue)
+  // Прибыль магазина = выручка − (продано + бонус + замена возвратов) × себестоимость штуки
+  const shopRows = shops.map(s => ({ shop: s, ...(t.byShop[s.id] || { qty:0, returns:0, bonus:0, revenue:0, paid:0 }) }))
+    .filter(r => r.qty || r.revenue || r.paid)
+    .map(r => ({ ...r, pieces: r.qty + r.bonus + r.returns, profit: r.revenue - (r.qty + r.bonus + r.returns) * cpp }))
+    .sort((a, b) => sortBy === 'profit' ? b.profit - a.profit : b.revenue - a.revenue)
+  const losers = cpp > 0 ? shopRows.filter(r => r.profit < 0) : []
+  const unsold = Math.max(0, t.baked - t.given)
   const groups = [{ id:null, name:'Мои магазины' }, ...couriers].map(g => {
     const ids = shops.filter(s => g.id ? s.courier_id === g.id : !s.courier_id || !couriers.find(c => c.id === s.courier_id)).map(s => s.id)
     const agg = ids.reduce((a, id) => {
@@ -190,8 +200,21 @@ function ReportBody({ period, range, t, prev, refs }) {
         <Stat label="Испечено" value={`${t.baked} шт`} />
         <Stat label="Продано, без возвратов" value={`${t.net} шт`} note={t.sold ? `возврат ${t.returns} шт, ${Math.round(t.returns / t.sold * 100)}%` : null} />
         {t.bonus > 0 && <Stat label="Бонусом" value={`${t.bonus} шт`} />}
-        {costPerPiece > 0 && <Stat label="Расход на лепёшку" value={fmtMoney(costPerPiece)} note={avgPrice ? `продаём в среднем по ${fmtMoney(avgPrice)}` : null} />}
+        {unsold > 0 && t.baked > 0 && <Stat label="Не ушло с рук" value={`${unsold} шт`} />}
       </div>
+
+      {cpp > 0 && (
+        <>
+          <div className="section-label">Одна лепёшка</div>
+          <div className="card">
+            {CATS.map(c => t.byCat[c] > 0 && <KV key={c} label={CAT_LABEL[c]} value={fmtMoney(t.byCat[c] / t.pieces)} />)}
+            <KV className="total" label="Себестоимость" value={fmtMoney(cpp)} />
+            {avgPrice > 0 && <KV label="Продаём в среднем по" value={fmtMoney(avgPrice)} />}
+            {avgPrice > 0 && <KV label="Зарабатываем с проданной" value={`${fmtMoney(avgPrice - cpp)} · ${Math.round((avgPrice - cpp) / avgPrice * 100)}%`} valueClass={avgPrice - cpp < 0 ? 'neg' : 'pos'} />}
+            <div className="faint" style={{ fontSize:12, marginTop:8 }}>Все расходы за период делим на {t.given ? 'выданные магазинам' : 'испечённые'} {t.pieces} шт (с бонусами и заменой возвратов)</div>
+          </div>
+        </>
+      )}
 
       {groups.length > 1 && (
         <>
@@ -209,15 +232,23 @@ function ReportBody({ period, range, t, prev, refs }) {
         </>
       )}
 
-      <div className="section-label">По магазинам</div>
+      <div className="section-label">
+        <span>По магазинам</span>
+        {cpp > 0 && <button className="link" style={{ fontSize:13 }} onClick={() => setSortBy(sortBy === 'profit' ? 'revenue' : 'profit')}>
+          сортировка: {sortBy === 'profit' ? 'по прибыли' : 'по выручке'}</button>}
+      </div>
+      {losers.length > 0 && <div className="neg" style={{ fontSize:14, margin:'0 4px 8px' }}>
+        В минусе: {losers.map(r => r.shop.name).join(', ')} — много возвратов, бонусов или низкая цена</div>}
       <div className="group">
-        <div className="table-row head"><span>Магазин</span><span>шт</span><span>возвр.</span><span>сумма</span></div>
+        <div className="table-row head"><span>Магазин</span><span>шт</span><span>выручка</span><span>{cpp > 0 ? 'прибыль' : 'возвр.'}</span></div>
         {(allShops ? shopRows : shopRows.slice(0, 10)).map(r => (
           <div key={r.shop.id} className="table-row">
-            <span>{r.shop.name}</span>
+            <span>{r.shop.name}{r.qty > 0 && r.returns / r.qty > 0.1 ? <span className="neg" style={{ fontSize:12 }}> · возвр. {Math.round(r.returns / r.qty * 100)}%</span> : ''}</span>
             <span>{r.qty - r.returns}</span>
-            <span className={r.qty && r.returns / r.qty > 0.1 ? 'neg' : 'faint'}>{r.qty ? Math.round(r.returns / r.qty * 100) + '%' : '—'}</span>
             <span>{fmtMoney(r.revenue)}</span>
+            {cpp > 0
+              ? <span className={r.profit < 0 ? 'neg' : ''}>{fmtMoney(r.profit)}</span>
+              : <span className="faint">{r.qty ? Math.round(r.returns / r.qty * 100) + '%' : '—'}</span>}
           </div>
         ))}
         {shopRows.length > 10 && <button className="row link" style={{ justifyContent:'center' }} onClick={() => setAllShops(!allShops)}>{allShops ? 'Свернуть' : `Показать все ${shopRows.length}`}</button>}
@@ -281,4 +312,27 @@ function ProfitChart({ data, period, range }) {
       </div>
     </div>
   )
+}
+
+// Итог периода текстом: отправить в WhatsApp или скопировать
+function ShareButton({ period, range, data }) {
+  const [done, setDone] = useState(false)
+  if (!data) return <span style={{ width:36 }} />
+  const t = data.cur
+  async function share() {
+    const lines = [
+      `Лепёшки — ${rangeLabel(period, range)}`,
+      `Продажи: ${fmtMoney(t.revenue)} (${t.net} шт)`,
+      `Расходы: ${fmtMoney(t.costs)}` + CATS.filter(c => t.byCat[c] > 0).map(c => `\n  ${CAT_LABEL[c]}: ${fmtMoney(t.byCat[c])}`).join(''),
+      `Прибыль: ${fmtMoney(t.profit)}`,
+      `Получено денег: ${fmtMoney(t.received)} (наличными ${fmtMoney(t.cash)}, Каспи ${fmtMoney(t.kaspi)})`,
+      t.baked ? `Испечено: ${t.baked} шт, возвратов: ${t.returns} шт` : null,
+      t.cpp ? `Себестоимость лепёшки: ${fmtMoney(t.cpp)}` : null,
+    ].filter(Boolean).join('\n')
+    try {
+      if (navigator.share) await navigator.share({ text: lines })
+      else { await navigator.clipboard.writeText(lines); setDone(true); setTimeout(() => setDone(false), 2000) }
+    } catch (e) { /* отменил */ }
+  }
+  return <button className="icon-btn" onClick={share} aria-label="Поделиться итогом" title="Поделиться итогом">{done ? <Check size={18} strokeWidth={1.75} /> : <Share size={18} strokeWidth={1.75} />}</button>
 }

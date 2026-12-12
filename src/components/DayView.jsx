@@ -6,7 +6,7 @@ import { saveSale, saveBaked, saveInsert, saveUpdate, saveDelete, pendingSaleFie
 import { Loading, ErrorBox, useLoad, Stepper, KV, Stat, Chips, Segmented, Sheet } from '../ui'
 import {
   todayStr, dateAdd, dateHeader, dateLong, fmtMoney, fmtDate, calcDayStats, dayRemaining,
-  saleValue, salePaid, CATS, CAT_LABEL, expensesByCat, normalize, uuid,
+  saleValue, salePaid, CATS, CAT_LABEL, expensesByCat, normalize, uuid, daysBetween,
 } from '../utils'
 
 const TPL_CAT = { 'Расходы':'💸 Расходы', 'Зарплата':'👷 Зарплата', 'Закупы':'📦 Закупы' }
@@ -131,6 +131,7 @@ export default function DayView() {
   const todo = myShops.filter(s => !filled(sales[s.id]))
   const withDebt = myShops.filter(s => liveDebt(s.id) > 0.5)
   let visible = myShops
+  const lateDebts = myShops.filter(sh => { const b = balances[sh.id]; return b && Number(b.debt) > 0.5 && b.debt_since && daysBetween(b.debt_since, todayStr()) >= 3 })
   if (filter === 'todo') visible = todo
   else if (filter === 'debt') visible = withDebt
   else if (filter === 'mine') visible = ownShops
@@ -196,6 +197,14 @@ export default function DayView() {
             <button className="notice" style={{ marginTop:12 }} onClick={() => { setDate(dateAdd(date, -1)); setFilter(yMissing.length === 1 && yMissing[0].id !== 'all' ? yMissing[0].id : 'all') }}>
               <Clock size={18} strokeWidth={1.5} className="accent" style={{ flexShrink:0 }} />
               <span style={{ flex:1 }}>Вчера ничего не внесено: {yMissing.map(g => g.name).join(', ')}</span>
+              <ChevronRight size={18} strokeWidth={1.5} className="faint" />
+            </button>
+          )}
+
+          {isToday && lateDebts.length > 0 && (
+            <button className="notice" style={{ marginTop:12, background:'rgba(229,72,77,0.08)', borderColor:'rgba(229,72,77,0.25)' }} onClick={() => setFilter('debt')}>
+              <Clock size={18} strokeWidth={1.5} className="neg" style={{ flexShrink:0 }} />
+              <span style={{ flex:1 }}>Долг дольше 3 дней: {lateDebts.slice(0, 3).map(s => s.name).join(', ')}{lateDebts.length > 3 ? ` и ещё ${lateDebts.length - 3}` : ''}</span>
               <ChevronRight size={18} strokeWidth={1.5} className="faint" />
             </button>
           )}

@@ -1,6 +1,7 @@
-import { useState, useRef } from 'react'
-import { Pencil, KeyRound, ChevronRight, Plus, Search, Archive, RotateCcw, Trash2, LogOut, Check } from 'lucide-react'
-import { supabase, must } from '../supabase'
+import { useState, useRef, useEffect } from 'react'
+import { Pencil, KeyRound, ChevronRight, Plus, Search, Archive, RotateCcw, Trash2, LogOut, Check, GripVertical, ChevronUp, Bell, BellOff, Download } from 'lucide-react'
+import { supabase, must, fetchAll } from '../supabase'
+import { pushSupported, pushStatus, enablePush, disablePush, isStandalone, isIOS } from '../push'
 import { useAuth } from '../auth'
 import { Loading, ErrorBox, useLoad, Sheet, Segmented } from '../ui'
 import { fmtMoney, normalize, CATS, CAT_LABEL } from '../utils'
@@ -76,13 +77,15 @@ function OwnerSettings() {
         <button className="row link" onClick={() => setSheet({ type:'newPerson' })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить развозчика</span></button>
       </div>
 
-      <div className="section-label"><span>Магазины</span><span>{active.length}</span></div>
+      <div className="section-label"><span>Магазины · {active.length}</span>
+        {active.length > 1 && <button className="link" style={{ fontSize:13 }} onClick={() => setSheet({ type:'order' })}>Порядок по маршруту</button>}
+      </div>
       <div className="group">
         {active.map(s => (
           <button key={s.id} className="row" onClick={() => setSheet({ type:'shop', item:s })}>
             <div className="row-main">
               <div className="row-title">{s.name}</div>
-              {couriers.length > 0 && <div className="row-sub">{courierName(s.courier_id)}</div>}
+              {(couriers.length > 0 || s.phone) && <div className="row-sub">{[couriers.length > 0 && courierName(s.courier_id), s.phone].filter(Boolean).join(' · ')}</div>}
             </div>
             <span className={'row-value ' + (s.default_price ? '' : 'faint')}>{s.default_price ? fmtMoney(s.default_price) : 'без цены'}</span>
           </button>
@@ -131,8 +134,10 @@ function OwnerSettings() {
         <button className="row link" onClick={() => setSheet({ type:'mat', item:null })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить</span></button>
       </div>
 
+      <BackupSection />
       <AccountSection />
 
+      {sheet?.type === 'order' && <OrderSheet shops={active} onClose={close} />}
       {sheet?.type === 'shop' && <ShopSheet shop={sheet.item} shops={shops} couriers={couriers} onClose={close} />}
       {sheet?.type === 'tpl' && <TplSheet tpl={sheet.item} templates={templates} onClose={close} />}
       {sheet?.type === 'mat' && <MatSheet mat={sheet.item} materials={materials} onClose={close} />}
@@ -145,7 +150,7 @@ function OwnerSettings() {
 function Err({ text }) { return text ? <div className="neg" style={{ fontSize:14, marginTop:12 }}>{text}</div> : null }
 
 function ShopSheet({ shop, shops, couriers, onClose }) {
-  const [f, setF] = useState({ name: shop?.name || '', price: shop?.default_price ? String(shop.default_price) : '', courier: shop?.courier_id || '' })
+  const [f, setF] = useState({ name: shop?.name || '', price: shop?.default_price ? String(shop.default_price) : '', courier: shop?.courier_id || '', phone: shop?.phone || '' })
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   async function save() {
     const name = f.name.trim(), price = f.price === '' ? 0 : num(f.price)
@@ -153,7 +158,9 @@ function ShopSheet({ shop, shops, couriers, onClose }) {
     if (price === null) return setErr('Цена — число, не меньше нуля')
     if (shops.some(s => s.id !== shop?.id && normalize(s.name) === normalize(name))) return setErr('Магазин с таким названием уже есть')
     setBusy(true)
-    const row = { name, default_price: price, courier_id: f.courier || null }
+    const phone = f.phone.trim()
+    if (phone && phone.replace(/\D/g, '').length < 10) return setErr('Телефон — 10 или 11 цифр, например 8 707 123 45 67')
+    const row = { name, default_price: price, courier_id: f.courier || null, phone: phone || null }
     const { error } = shop
       ? await supabase.from('shops').update(row).eq('id', shop.id)
       : await supabase.from('shops').insert({ ...row, sort_order: shops.reduce((a, s) => Math.max(a, s.sort_order || 0), 0) + 1 })
@@ -173,6 +180,8 @@ function ShopSheet({ shop, shops, couriers, onClose }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Название</span>
           <input className="input" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoFocus={!shop} /></label>
+        <label className="field"><span className="field-label">Телефон для WhatsApp</span>
+          <input className="input" type="tel" inputMode="tel" value={f.phone} placeholder="8 707 123 45 67" onChange={e => setF({ ...f, phone: e.target.value })} /></label>
         <label className="field"><span className="field-label">Цена за лепёшку, ₸</span>
           <input className="input" inputMode="decimal" value={f.price} placeholder="0" onChange={e => setF({ ...f, price: e.target.value })} /></label>
         {couriers.length > 0 && (
@@ -412,7 +421,128 @@ function AccountSection() {
           </div></label>
         {msg && <div className={msg.bad ? 'neg' : 'pos'} style={{ fontSize:14, marginTop:8 }}>{msg.text}</div>}
       </div>
+      <PushSection />
       <button className="btn btn-danger btn-block" style={{ marginTop:8 }} onClick={() => confirm('Выйти из аккаунта?') && signOut()}><LogOut size={16} /> Выйти</button>
+    </>
+  )
+}
+
+// ── Порядок магазинов перетаскиванием ─────────────────────────────────
+function OrderSheet({ shops, onClose }) {
+  const [list, setList] = useState(shops)
+  const [drag, setDrag] = useState(null)   // { id, startY, startIdx, h, dy }
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const listRef = useRef(list); listRef.current = list
+
+  function down(e, id) {
+    const el = e.currentTarget.closest('.row')
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDrag({ id, startY: e.clientY, startIdx: list.findIndex(s => s.id === id), h: el.offsetHeight, dy: 0 })
+  }
+  function move(e) {
+    if (!drag) return
+    const dy = e.clientY - drag.startY
+    const cur = listRef.current, from = cur.findIndex(s => s.id === drag.id)
+    const to = Math.max(0, Math.min(cur.length - 1, drag.startIdx + Math.round(dy / drag.h)))
+    if (to !== from) { const n = [...cur]; const [x] = n.splice(from, 1); n.splice(to, 0, x); setList(n) }
+    setDrag({ ...drag, dy })
+  }
+  const up = () => setDrag(null)
+  const moveBy = (i, d) => { const j = i + d; if (j < 0 || j >= list.length) return; const n = [...list]; [n[i], n[j]] = [n[j], n[i]]; setList(n) }
+
+  async function save() {
+    setBusy(true)
+    const changed = list.map((s, i) => ({ id: s.id, sort_order: i + 1, old: s.sort_order })).filter(x => x.sort_order !== x.old)
+    const res = await Promise.all(changed.map(x => supabase.from('shops').update({ sort_order: x.sort_order }).eq('id', x.id)))
+    setBusy(false)
+    const e = res.find(r => r.error)?.error
+    if (e) return setErr('Не получилось: ' + e.message)
+    onClose('Порядок сохранён')
+  }
+  return (
+    <Sheet title="Порядок по маршруту" subtitle="Потяни за ручку справа. Так магазины будут идти во вкладке «День»" onClose={() => onClose()}
+      actions={<><button className="btn btn-secondary" onClick={() => onClose()}>Отмена</button><button className="btn btn-primary" disabled={busy} onClick={save}>Сохранить</button></>}>
+      <div className="group" style={{ userSelect:'none' }}>
+        {list.map((s, i) => {
+          const me = drag?.id === s.id
+          const off = me ? drag.dy - (i - drag.startIdx) * drag.h : 0
+          return (
+            <div key={s.id} className="row" style={{ position:'relative', zIndex: me ? 2 : 0, transform: me ? `translateY(${off}px)` : 'none',
+              background: me ? 'var(--surface-3)' : undefined, transition: me ? 'none' : 'transform .15s var(--ease)' }}>
+              <span className="faint num" style={{ width:24 }}>{i + 1}</span>
+              <span className="row-main row-title">{s.name}</span>
+              <button className="icon-btn" aria-label={`Поднять ${s.name}`} onClick={() => moveBy(i, -1)} disabled={i === 0} style={{ opacity: i === 0 ? .3 : 1 }}><ChevronUp size={18} /></button>
+              <span className="icon-btn" aria-label={`Перетащить ${s.name}`} style={{ touchAction:'none', cursor:'grab' }}
+                onPointerDown={e => down(e, s.id)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><GripVertical size={20} /></span>
+            </div>
+          )
+        })}
+      </div>
+      <Err text={err} />
+    </Sheet>
+  )
+}
+
+// ── Резервная копия ───────────────────────────────────────────────────
+function BackupSection() {
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState('')
+  async function download() {
+    setBusy(true); setMsg('')
+    try {
+      const tables = ['profiles', 'shops', 'days', 'sales', 'payments', 'expenses', 'materials', 'expense_templates']
+      const out = { made_at: new Date().toISOString() }
+      for (const t of tables) out[t] = await fetchAll(() => supabase.from(t).select('*').order('id'))
+      const h = await supabase.from('handovers').select('*'); if (!h.error) out.handovers = h.data
+      const name = `lepeshki-${new Date().toISOString().slice(0, 10)}.json`
+      const file = new File([JSON.stringify(out)], name, { type: 'application/json' })
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name })
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
+      setMsg(`Готово: ${out.days.length} дней, ${out.sales.length} продаж`)
+    } catch (e) { if (e?.name !== 'AbortError') setMsg('Не получилось: ' + (e.message || e)) }
+    setBusy(false)
+  }
+  return (
+    <>
+      <div className="section-label">Резервная копия</div>
+      <div className="card">
+        <div className="muted" style={{ fontSize:14 }}>Раз в неделю копия всех данных сохраняется автоматически. Можно скачать копию и себе — например, в «Файлы» или отправить в WhatsApp.</div>
+        <button className="btn btn-secondary btn-block" style={{ marginTop:12 }} disabled={busy} onClick={download}><Download size={16} /> {busy ? 'Собираю…' : 'Скачать копию данных'}</button>
+        {msg && <div className="muted" style={{ fontSize:13, marginTop:8 }}>{msg}</div>}
+      </div>
+    </>
+  )
+}
+
+// ── Напоминания на телефон ────────────────────────────────────────────
+function PushSection() {
+  const { isOwner } = useAuth()
+  const [st, setSt] = useState('loading'), [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  useEffect(() => { pushStatus().then(setSt).catch(() => setSt('unsupported')) }, [])
+  const text = isOwner ? 'В 20:00 — сколько магазинов сегодня не внесено и у кого долг дольше 3 дней' : 'В 20:00, если какие-то твои магазины сегодня не внесены'
+  async function toggle() {
+    setBusy(true); setErr('')
+    try { st === 'on' ? await disablePush() : await enablePush(); setSt(await pushStatus()) }
+    catch (e) { setErr(e.message || String(e)) }
+    setBusy(false)
+  }
+  let body
+  if (st === 'unsupported') body = isIOS() && !isStandalone()
+    ? <div className="muted" style={{ fontSize:14 }}>На iPhone напоминания работают, только если открыть приложение с экрана «Домой»: Safari → «Поделиться» → «На экран Домой».</div>
+    : <div className="muted" style={{ fontSize:14 }}>На этом устройстве напоминания не поддерживаются.</div>
+  else if (st === 'denied') body = <div className="muted" style={{ fontSize:14 }}>Уведомления запрещены. Разреши их в настройках телефона: Настройки → Уведомления → Лепёшки.</div>
+  else body = (
+    <>
+      <div className="muted" style={{ fontSize:14 }}>{text}</div>
+      <button className={'btn btn-block ' + (st === 'on' ? 'btn-secondary' : 'btn-primary')} style={{ marginTop:12 }} disabled={busy || st === 'loading'} onClick={toggle}>
+        {st === 'on' ? <><BellOff size={16} /> Выключить напоминания</> : <><Bell size={16} /> Включить напоминания</>}
+      </button>
+      {st === 'on' && <div className="pos" style={{ fontSize:13, marginTop:8 }}>Напоминания включены на этом телефоне</div>}
+    </>
+  )
+  return (
+    <>
+      <div className="section-label">Напоминания</div>
+      <div className="card">{body}<Err text={err} /></div>
     </>
   )
 }
