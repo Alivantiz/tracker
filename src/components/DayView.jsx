@@ -291,7 +291,7 @@ export default function DayView() {
       )}
 
       {isOwner && tab === 'expenses' && (
-        <ExpensesTab expenses={expenses} materials={materials} templates={templates}
+        <ExpensesTab expenses={expenses} materials={materials} templates={templates} date={date} onStockChanged={day.reload}
           onAdd={addExpense} onUpdate={updateExpense} onRemove={removeExpense} />
       )}
     </div>
@@ -404,12 +404,13 @@ function BakedSheet({ date, initial, onSave, onClose }) {
   )
 }
 
-function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove }) {
+function ExpensesTab({ expenses, materials, templates, date, onStockChanged, onAdd, onUpdate, onRemove }) {
   const byCat = expensesByCat(expenses)
   const total = Object.values(byCat).reduce((a, b) => a + b, 0)
   const [adding, setAdding] = useState(false)
   return (
     <>
+      {materials.some(m => m.track) && <BagsCard materials={materials.filter(m => m.track)} date={date} onChanged={onStockChanged} />}
       {templates.length > 0 && (
         <>
           <div className="section-label">Быстро добавить</div>
@@ -422,7 +423,7 @@ function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove
           </div>
         </>
       )}
-      {materials.length > 0 && <MaterialPicker materials={materials} onAdd={(m, qty) => onAdd(`${m.name} × ${qty} ${m.unit}`, qty * (Number(m.price_per_unit) || 0), m.category || '💸 Расходы', m.stock)} />}
+      {materials.some(m => !m.track) && <MaterialPicker materials={materials.filter(m => !m.track)} onAdd={(m, qty) => onAdd(`${m.name} × ${qty} ${m.unit}`, qty * (Number(m.price_per_unit) || 0), m.category || '💸 Расходы', m.stock)} />}
 
       {adding
         ? <NewExpense onCancel={() => setAdding(false)} onSave={(n, a, c, st) => { onAdd(n, a, c, st); setAdding(false) }} />
@@ -435,7 +436,12 @@ function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove
           <div key={cat}>
             <div className="section-label"><span>{CAT_LABEL[cat]}</span><span className="num">{fmtMoney(byCat[cat])}</span></div>
             <div className="group">
-              {items.map(e => (
+              {items.map(e => e.source === 'stock' ? (
+                <div key={e.id} className="row" style={{ gap:8, padding:'12px 14px' }}>
+                  <div className="row-main"><div className="row-title">{e.name}</div><div className="row-sub">{e.stock ? 'со склада · надолго — меняется во вкладке «Склад»' : 'со склада — меняется в поле «закрыл» выше'}</div></div>
+                  <span className="row-value">{fmtMoney(e.amount)}</span>
+                </div>
+              ) : (
                 <div key={e.id} className="row" style={{ gap:8, padding:'8px 8px 8px 12px' }}>
                   <input className="input" value={e.name || ''} placeholder="Название" onChange={ev => onUpdate(e.id, { name: ev.target.value })} style={{ flex:1.6, background:'none', border:'none', padding:'8px 4px' }} />
                   <input className="input num" type="number" inputMode="decimal" value={e.amount || ''} placeholder="₸"
@@ -512,5 +518,63 @@ export function StockToggle({ value, onChange }) {
       </span>
       <input type="checkbox" checked={!!value} onChange={e => onChange(e.target.checked)} style={{ width:22, height:22, accentColor:'var(--accent)' }} />
     </label>
+  )
+}
+
+// «Закрыл мешков»: расход муки за день ставится сам по средней цене прихода
+function BagsCard({ materials, date, onChanged }) {
+  const q = useLoad(async () => {
+    const [moves, summary] = await Promise.all([
+      must(supabase.from('stock_moves').select('id,material_id,qty').eq('date', date).eq('kind', 'use')),
+      must(supabase.rpc('stock_summary')),
+    ])
+    return { moves, summary }
+  }, [date])
+  const [vals, setVals] = useState({})
+  const [state, setState] = useState('')
+  const timers = useRef({})
+  useEffect(() => { setVals({}); setState('') }, [date])
+  if (q.error) return <div className="notice" style={{ marginTop:12, display:'block' }}>Склад не загрузился. <button className="link" onClick={q.reload}>Повторить</button></div>
+  if (!q.data) return null
+  const cur = id => vals[id] ?? Number(q.data.moves.find(m => m.material_id === id)?.qty || 0)
+  const left = id => Number(q.data.summary.find(x => x.material_id === id)?.on_hand || 0)
+
+  function change(m, v) {
+    const n = Math.max(0, Math.round(v * 100) / 100)
+    setVals(prev => ({ ...prev, [m.id]: n }))
+    clearTimeout(timers.current[m.id])
+    timers.current[m.id] = setTimeout(async () => {
+      setState('Сохраняю…')
+      const { data: ex, error: e1 } = await supabase.from('stock_moves').select('id').eq('date', date).eq('kind', 'use').eq('material_id', m.id).maybeSingle()
+      let error = e1
+      if (!error) {
+        if (n <= 0 && ex) ({ error } = await supabase.from('stock_moves').delete().eq('id', ex.id))
+        else if (n > 0 && ex) ({ error } = await supabase.from('stock_moves').update({ qty: n }).eq('id', ex.id))
+        else if (n > 0) ({ error } = await supabase.from('stock_moves').insert({ material_id: m.id, date, kind: 'use', qty: n }))
+      }
+      setState(error ? 'Не сохранилось: ' + error.message : '')
+      if (!error) { q.reload(); onChanged?.() }
+    }, 900)
+  }
+  return (
+    <>
+      <div className="section-label">Склад</div>
+      <div className="card">
+        {materials.map(m => {
+          const was = Number(q.data.moves.find(x => x.material_id === m.id)?.qty || 0)
+          const after = left(m.id) - (cur(m.id) - was)
+          return (
+            <div key={m.id} style={{ display:'flex', alignItems:'center', gap:12, marginBottom:8 }}>
+              <div style={{ flex:1 }}>
+                <div style={{ fontWeight:500 }}>{m.name}: закрыл</div>
+                <div className={'row-sub ' + (after < 0 ? 'neg' : '')}>на складе останется {Math.round(after * 100) / 100} {m.unit}</div>
+              </div>
+              <div style={{ width:150 }}><Stepper value={cur(m.id)} step={0.5} label={`${m.name}, закрыл`} onChange={v => change(m, v)} /></div>
+            </div>
+          )
+        })}
+        <div className="faint" style={{ fontSize:12 }}>{state || 'Расход за день появится ниже сам — по средней цене, по которой брал'}</div>
+      </div>
+    </>
   )
 }

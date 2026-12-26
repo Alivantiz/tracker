@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarDays, Wallet, BarChart3, History, Settings2, User } from 'lucide-react'
+import { CalendarDays, Wallet, BarChart3, History, Settings2, User, Package } from 'lucide-react'
 import { AuthProvider, LoginScreen, useAuth } from './auth'
 import { Loading, ErrorBox, SaveIndicator } from './ui'
 import DayView from './components/DayView'
@@ -7,10 +7,12 @@ import DebtsView from './components/DebtsView'
 import ReportView from './components/ReportView'
 import HistoryView from './components/HistoryView'
 import SettingsView from './components/SettingsView'
+import WarehouseView from './components/WarehouseView'
 
 const OWNER_TABS = [
   { key:'day',      Icon: CalendarDays, label:'День' },
   { key:'debts',    Icon: Wallet,       label:'Долги' },
+  { key:'stock',    Icon: Package,      label:'Склад' },
   { key:'report',   Icon: BarChart3,    label:'Отчёт' },
   { key:'history',  Icon: History,      label:'История' },
   { key:'settings', Icon: Settings2,    label:'Ещё' },
@@ -40,6 +42,7 @@ function Shell() {
       <SaveIndicator />
       {tab === 'day'      && <DayView key={profile.id} />}
       {tab === 'debts'    && <DebtsView />}
+      {tab === 'stock'    && isOwner && <WarehouseView />}
       {tab === 'report'   && isOwner && <ReportView />}
       {tab === 'history'  && isOwner && <HistoryView />}
       {tab === 'settings' && <SettingsView />}

@@ -41,13 +41,15 @@ function rangeLabel(period, [from, to]) {
 const PREV_LABEL = { day:'чем накануне', week:'чем на прошлой неделе', month:'чем в прошлом месяце', year:'чем в прошлом году' }
 
 async function loadRange(from, to) {
-  const [days, payments] = await Promise.all([
+  const [days, payments, uses] = await Promise.all([
     fetchAll(() => supabase.from('days')
       .select('id,date,baked,sales(shop_id,quantity,returns,bonus,price,paid_cash,paid_kaspi),expenses(name,amount,category,stock)')
       .gte('date', from).lte('date', to).order('date')),
     fetchAll(() => supabase.from('payments').select('shop_id,date,amount,method,kind').gte('date', from).lte('date', to)),
+    supabase.from('stock_moves').select('date,qty,materials!inner(track,unit)').eq('kind', 'use').eq('materials.track', true)
+      .gte('date', from).lte('date', to).then(r => r.error ? [] : r.data),   // до обновления базы склада может не быть
   ])
-  return { days, payments, from, to }
+  return { days, payments, from, to, uses }
 }
 
 // ── Покупки «надолго»: растягиваем до следующей такой же покупки ─────
@@ -95,7 +97,7 @@ export function allocateStock(buys, allDays, today) {
   return { byDate: out, approx: [...new Set(approx)] }
 }
 
-function summarize({ days, payments, from, to }, stock) {
+function summarize({ days, payments, from, to, uses = [] }, stock) {
   const t = { grossSum:0, retSum:0, bonusSum:0, saleCash:0, saleKaspi:0, extraCash:0, extraKaspi:0, dailyCosts:0, stockCosts:0, byCatDaily:{}, byCatStock:{}, costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
   CATS.forEach(c => { t.byCat[c] = 0; t.byCatDaily[c] = 0; t.byCatStock[c] = 0 })
   const byDate = {}
@@ -142,6 +144,11 @@ function summarize({ days, payments, from, to }, stock) {
     b.paid += Number(p.amount) || 0
   })
   t.received = t.cash + t.kaspi
+  t.bags = uses.reduce((a, u) => a + Number(u.qty), 0)
+  t.bagUnit = uses[0]?.materials?.unit || 'мешок'
+  // лепёшек с мешка — только по дням, когда мешки отмечены
+  const bagDays = new Set(uses.map(u => u.date))
+  t.bakedOnBagDays = days.filter(d => bagDays.has(d.date)).reduce((a, d) => a + (Number(d.baked) || 0), 0)
   t.profit = t.revenue - t.costs
   t.net = t.sold - t.returns
   t.given = t.sold + t.bonus + t.returns          // выдано с рук: продано + бонус + замена возвратов
@@ -286,6 +293,7 @@ function ReportBody({ period, range, t, prev, refs }) {
         {t.returns > 0 && <Stat label="Возврат" value={`${t.returns} шт`} note={`−${fmtMoney(t.retSum)} · ${t.sold ? Math.round(t.returns / t.sold * 100) : 0}%`} valueClass={t.sold && t.returns / t.sold > 0.1 ? 'neg' : ''} />}
         {t.bonus > 0 && <Stat label="Бонусом" value={`${t.bonus} шт`} note={`бесплатно, по цене ${fmtMoney(t.bonusSum)}`} />}
         {unsold > 0 && t.baked > 0 && <Stat label="Не ушло с рук" value={`${unsold} шт`} />}
+        {t.bags > 0 && <Stat label={`Закрыто, ${t.bagUnit}`} value={String(Math.round(t.bags * 10) / 10).replace('.', ',')} note={t.bakedOnBagDays ? `≈ ${Math.round(t.bakedOnBagDays / t.bags)} лепёшек с одного` : null} />}
       </div>
 
       {cpp > 0 && (
