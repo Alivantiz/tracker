@@ -51,13 +51,14 @@ async function loadRange(from, to) {
 }
 
 function summarize({ days, payments }) {
-  const t = { baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
+  const t = { costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
   CATS.forEach(c => { t.byCat[c] = 0 })
   days.forEach(d => {
-    let dayRev = 0
+    let dayRev = 0, dayGiven = 0
     t.baked += d.baked || 0
     d.sales.forEach(s => {
       const v = saleValue(s)
+      dayGiven += (s.quantity || 0) + (s.bonus || 0) + (s.returns || 0)
       t.sold += s.quantity || 0; t.returns += s.returns || 0; t.bonus += s.bonus || 0
       t.revenue += v; dayRev += v
       t.cash += Number(s.paid_cash) || 0; t.kaspi += Number(s.paid_kaspi) || 0
@@ -68,6 +69,8 @@ function summarize({ days, payments }) {
     const dayCosts = Object.values(cats).reduce((a, b) => a + b, 0)
     Object.entries(cats).forEach(([c, v]) => { t.byCat[c] = (t.byCat[c] || 0) + v })
     t.costs += dayCosts
+    if (dayCosts > 0) t.costPieces += dayGiven
+    else if (dayGiven > 0) { t.noCostDays.push(d.date); t.noCostPieces += dayGiven }
     if (dayRev || dayCosts) t.byDay.push({ date: d.date, revenue: dayRev, costs: dayCosts, profit: dayRev - dayCosts })
   })
   payments.filter(p => p.kind !== 'adjust').forEach(p => {
@@ -80,8 +83,11 @@ function summarize({ days, payments }) {
   t.profit = t.revenue - t.costs
   t.net = t.sold - t.returns
   t.given = t.sold + t.bonus + t.returns          // выдано с рук: продано + бонус + замена возвратов
-  t.pieces = t.given || t.baked                    // все расходы делим на выданные штуки: непроданное тоже ложится в цену
-  t.cpp = t.pieces > 0 ? t.costs / t.pieces : 0    // себестоимость одной лепёшки
+  // Себестоимость считаем только по дням, где расходы внесены: иначе пустые дни её занижают.
+  // Делим на выданные штуки (с бонусами и заменой возвратов): непроданное тоже ложится в цену.
+  t.pieces = t.costPieces || t.given || t.baked
+  t.cpp = t.costs > 0 && t.pieces > 0 ? t.costs / t.pieces : 0
+  t.missingCosts = t.noCostPieces * t.cpp          // примерно столько расходов не внесено
   return t
 }
 
@@ -171,6 +177,13 @@ function ReportBody({ period, range, t, prev, refs }) {
         <div style={{ marginTop:4 }}><Delta cur={t.profit} prev={prev.profit} period={period} /></div>
       </div>
 
+      {t.noCostDays.length > 0 && (
+        <div className="notice" style={{ marginTop:8, display:'block' }}>
+          Расходы не внесены за {t.noCostDays.length} {t.noCostDays.length === 1 ? 'день' : t.noCostDays.length < 5 ? 'дня' : 'дней'} с продажами: {t.noCostDays.map(d => dateShort(d)).join(', ')}.
+          {t.cpp > 0 && <> Если расходы там были как обычно, настоящая прибыль меньше примерно на <b style={{ fontWeight:600 }}>{fmtMoney(t.missingCosts)}</b> — около {fmtMoney(t.profit - t.missingCosts)}.</>}
+        </div>
+      )}
+
       {period !== 'day' && <ProfitChart data={t.byDay} period={period} range={range} />}
 
       <div className="section-label">Деньги</div>
@@ -211,7 +224,7 @@ function ReportBody({ period, range, t, prev, refs }) {
             <KV className="total" label="Себестоимость" value={fmtMoney(cpp)} />
             {avgPrice > 0 && <KV label="Продаём в среднем по" value={fmtMoney(avgPrice)} />}
             {avgPrice > 0 && <KV label="Зарабатываем с проданной" value={`${fmtMoney(avgPrice - cpp)} · ${Math.round((avgPrice - cpp) / avgPrice * 100)}%`} valueClass={avgPrice - cpp < 0 ? 'neg' : 'pos'} />}
-            <div className="faint" style={{ fontSize:12, marginTop:8 }}>Все расходы за период делим на {t.given ? 'выданные магазинам' : 'испечённые'} {t.pieces} шт (с бонусами и заменой возвратов)</div>
+            <div className="faint" style={{ fontSize:12, marginTop:8 }}>Расходы делим на выданные магазинам лепёшки (с бонусами и заменой возвратов): {t.pieces} шт{t.noCostDays.length ? ' — только за дни, где расходы внесены' : ''}</div>
           </div>
         </>
       )}
