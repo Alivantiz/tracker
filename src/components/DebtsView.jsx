@@ -186,13 +186,21 @@ function ShopLedger({ shop, balance, isOwner, me, onClose }) {
           {isOwner && <button className="btn btn-secondary" style={{ flex:'0 0 auto' }} onClick={() => setMode('adjust')}>Поправка</button>}
         </div>
       )}
-      {!mode && debt > 0.5 && (
-        waPhone(shop.phone)
-          ? <a className="btn btn-secondary btn-block" style={{ marginBottom:8 }} target="_blank" rel="noreferrer"
-              href={`https://wa.me/${waPhone(shop.phone)}?text=${encodeURIComponent(`Здравствуйте! Напоминаю про оплату за лепёшки: ${fmtMoney(debt)}${balance?.debt_since ? ` (с ${dateShort(balance.debt_since)})` : ''}. Спасибо!`)}`}>
-              <MessageCircle size={18} /> Напомнить в WhatsApp</a>
-          : isOwner && <div className="faint" style={{ fontSize:13, margin:'0 4px 8px' }}>Добавь телефон магазина в настройках — появится кнопка напоминания в WhatsApp</div>
-      )}
+      {!mode && debt > 0.5 && (() => {
+        const list = (Array.isArray(shop.contacts) && shop.contacts.length ? shop.contacts : shop.phone ? [{ name:'', phone: shop.phone }] : [])
+          .map(c => ({ ...c, wa: waPhone(c.phone) })).filter(c => c.wa)
+        const text = encodeURIComponent(`Здравствуйте! Напоминаю про оплату за лепёшки: ${fmtMoney(debt)}${balance?.debt_since ? ` (с ${dateShort(balance.debt_since)})` : ''}. Спасибо!`)
+        if (!list.length) return isOwner ? <div className="faint" style={{ fontSize:13, margin:'0 4px 8px' }}>Добавь телефоны продавцов в настройках магазина — появится кнопка напоминания в WhatsApp</div> : null
+        return (
+          <div style={{ display:'flex', flexWrap:'wrap', gap:8, marginBottom:8 }}>
+            {list.map((c, i) => (
+              <a key={i} className="btn btn-secondary" style={{ flex:'1 1 45%' }} target="_blank" rel="noreferrer" href={`https://wa.me/${c.wa}?text=${text}`}>
+                <MessageCircle size={18} /> {list.length === 1 ? 'Напомнить в WhatsApp' : (c.name || c.phone)}
+              </a>
+            ))}
+          </div>
+        )
+      })()}
       {mode && <PaymentForm mode={mode} debt={debt} onCancel={() => setMode(null)} onSave={savePayment} />}
 
       <div className="section-label">История</div>

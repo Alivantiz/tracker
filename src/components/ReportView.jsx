@@ -3,7 +3,7 @@ import { supabase, must, fetchAll } from '../supabase'
 import { ChevronLeft, ChevronRight, Share, Check } from 'lucide-react'
 import { Loading, ErrorBox, useLoad, KV, Stat, Segmented } from '../ui'
 import {
-  todayStr, dateAdd, localDateStr, fmtMoney, fmtDate, dateShort, fmtMonthLabel,
+  todayStr, dateAdd, localDateStr, daysBetween, normalize, fmtMoney, fmtDate, dateShort, fmtMonthLabel,
   saleValue, salePaid, CATS, CAT_LABEL, CAT_COLOR, expensesByCat,
 } from '../utils'
 
@@ -43,16 +43,62 @@ const PREV_LABEL = { day:'чем накануне', week:'чем на прошл
 async function loadRange(from, to) {
   const [days, payments] = await Promise.all([
     fetchAll(() => supabase.from('days')
-      .select('id,date,baked,sales(shop_id,quantity,returns,bonus,price,paid_cash,paid_kaspi),expenses(amount,category)')
+      .select('id,date,baked,sales(shop_id,quantity,returns,bonus,price,paid_cash,paid_kaspi),expenses(name,amount,category,stock)')
       .gte('date', from).lte('date', to).order('date')),
     fetchAll(() => supabase.from('payments').select('shop_id,date,amount,method,kind').gte('date', from).lte('date', to)),
   ])
-  return { days, payments }
+  return { days, payments, from, to }
 }
 
-function summarize({ days, payments }) {
-  const t = { costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
-  CATS.forEach(c => { t.byCat[c] = 0 })
+// ── Покупки «надолго»: растягиваем до следующей такой же покупки ─────
+const stockKey = name => normalize(String(name || '').split(' × ')[0]).trim()
+
+async function loadStock() {
+  const [buys, all] = await Promise.all([
+    fetchAll(() => supabase.from('days').select('date,expenses!inner(name,amount,category,stock)').eq('expenses.stock', true).order('date')),
+    fetchAll(() => supabase.from('days').select('date,baked').order('date')),
+  ])
+  return allocateStock(buys, all, todayStr())
+}
+
+// Возвращает { 'YYYY-MM-DD': { cat: сумма } } и пометки, какие покупки посчитаны приблизительно
+export function allocateStock(buys, allDays, today) {
+  const baked = Object.fromEntries(allDays.map(d => [d.date, Number(d.baked) || 0]))
+  const groups = {}
+  buys.forEach(d => d.expenses.forEach(e => {
+    if (!e.stock || !(Number(e.amount) > 0)) return
+    ;(groups[stockKey(e.name)] ||= []).push({ date: d.date, amount: Number(e.amount), cat: e.category || '💸 Расходы', name: e.name })
+  }))
+  const out = {}, approx = []
+  Object.values(groups).forEach(list => {
+    list.sort((a, b) => a.date.localeCompare(b.date))
+    list.forEach((b, i) => {
+      let end
+      if (list[i + 1] && list[i + 1].date > b.date) end = dateAdd(list[i + 1].date, -1)
+      else {
+        const prev = i > 0 ? list[i - 1] : null
+        const gap = prev ? Math.max(1, daysBetween(prev.date, b.date)) : 0
+        end = gap ? dateAdd(b.date, gap - 1) : today
+        if (end < today) end = today                 // ещё не купили снова — значит, ещё хватает
+        approx.push(b.name)
+      }
+      if (end < b.date) end = b.date
+      const dates = []
+      for (let d = b.date; d <= end; d = dateAdd(d, 1)) dates.push(d)
+      const w = dates.map(d => baked[d] || 0), sum = w.reduce((a, x) => a + x, 0)
+      dates.forEach((d, j) => {
+        const part = sum > 0 ? b.amount * w[j] / sum : b.amount / dates.length
+        const m = out[d] ||= {}; m[b.cat] = (m[b.cat] || 0) + part
+      })
+    })
+  })
+  return { byDate: out, approx: [...new Set(approx)] }
+}
+
+function summarize({ days, payments, from, to }, stock) {
+  const t = { dailyCosts:0, stockCosts:0, byCatDaily:{}, byCatStock:{}, costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
+  CATS.forEach(c => { t.byCat[c] = 0; t.byCatDaily[c] = 0; t.byCatStock[c] = 0 })
+  const byDate = {}
   days.forEach(d => {
     let dayRev = 0, dayGiven = 0
     t.baked += d.baked || 0
@@ -65,14 +111,27 @@ function summarize({ days, payments }) {
       const b = t.byShop[s.shop_id] ||= { qty:0, returns:0, bonus:0, revenue:0, paid:0 }
       b.qty += s.quantity || 0; b.returns += s.returns || 0; b.bonus += s.bonus || 0; b.revenue += v; b.paid += salePaid(s)
     })
-    const cats = expensesByCat(d.expenses)
+    // ежедневные расходы; покупки «надолго» сюда не входят — они растянуты ниже
+    const cats = expensesByCat((d.expenses || []).filter(e => !(e.stock && stock)))
     const dayCosts = Object.values(cats).reduce((a, b) => a + b, 0)
-    Object.entries(cats).forEach(([c, v]) => { t.byCat[c] = (t.byCat[c] || 0) + v })
-    t.costs += dayCosts
+    Object.entries(cats).forEach(([c, v]) => { t.byCat[c] = (t.byCat[c] || 0) + v; t.byCatDaily[c] = (t.byCatDaily[c] || 0) + v })
+    t.costs += dayCosts; t.dailyCosts += dayCosts
     if (dayCosts > 0) t.costPieces += dayGiven
     else if (dayGiven > 0) { t.noCostDays.push(d.date); t.noCostPieces += dayGiven }
-    if (dayRev || dayCosts) t.byDay.push({ date: d.date, revenue: dayRev, costs: dayCosts, profit: dayRev - dayCosts })
+    byDate[d.date] = { date: d.date, revenue: dayRev, costs: dayCosts }
   })
+  if (stock) {
+    Object.entries(stock.byDate).forEach(([date, cats]) => {
+      if (!from || date < from || date > to) return
+      Object.entries(cats).forEach(([c, v]) => {
+        t.byCat[c] = (t.byCat[c] || 0) + v; t.byCatStock[c] = (t.byCatStock[c] || 0) + v
+        t.costs += v; t.stockCosts += v
+        const x = byDate[date] ||= { date, revenue: 0, costs: 0 }; x.costs += v
+      })
+    })
+  }
+  t.byDay = Object.values(byDate).filter(x => x.revenue || x.costs).sort((a, b) => a.date.localeCompare(b.date))
+    .map(x => ({ ...x, profit: x.revenue - x.costs }))
   payments.filter(p => p.kind !== 'adjust').forEach(p => {
     if (p.method === 'Каспи') t.kaspi += Number(p.amount) || 0
     else t.cash += Number(p.amount) || 0
@@ -85,9 +144,15 @@ function summarize({ days, payments }) {
   t.given = t.sold + t.bonus + t.returns          // выдано с рук: продано + бонус + замена возвратов
   // Себестоимость считаем только по дням, где расходы внесены: иначе пустые дни её занижают.
   // Делим на выданные штуки (с бонусами и заменой возвратов): непроданное тоже ложится в цену.
+  // Покупки «надолго» растянуты на все дни — их делим на все выданные штуки.
   t.pieces = t.costPieces || t.given || t.baked
-  t.cpp = t.costs > 0 && t.pieces > 0 ? t.costs / t.pieces : 0
-  t.missingCosts = t.noCostPieces * t.cpp          // примерно столько расходов не внесено
+  const allPieces = t.given || t.baked
+  const dailyPP = t.pieces > 0 ? t.dailyCosts / t.pieces : 0
+  const stockPP = allPieces > 0 ? t.stockCosts / allPieces : 0
+  t.cpp = dailyPP + stockPP
+  t.catPP = Object.fromEntries(CATS.map(c => [c, (t.pieces ? (t.byCatDaily[c] || 0) / t.pieces : 0) + (allPieces ? (t.byCatStock[c] || 0) / allPieces : 0)]))
+  t.missingCosts = t.noCostPieces * dailyPP        // примерно столько ежедневных расходов не внесено
+  t.stockApprox = stock?.approx || []
   return t
 }
 
@@ -107,8 +172,8 @@ export default function ReportView() {
     return { shops, staff, balances }
   }, [])
   const q = useLoad(async () => {
-    const [cur, prev] = await Promise.all([loadRange(...range), loadRange(...prevRange)])
-    return { cur: summarize(cur), prev: summarize(prev) }
+    const [cur, prev, stock] = await Promise.all([loadRange(...range), loadRange(...prevRange), loadStock().catch(() => null)])
+    return { cur: summarize(cur, stock), prev: summarize(prev, stock) }
   }, [range[0], range[1]])
 
   if (refs.error || q.error) return <ErrorBox error={refs.error || q.error} onRetry={() => { refs.reload(); q.reload() }} />
@@ -220,11 +285,11 @@ function ReportBody({ period, range, t, prev, refs }) {
         <>
           <div className="section-label">Одна лепёшка</div>
           <div className="card">
-            {CATS.map(c => t.byCat[c] > 0 && <KV key={c} label={CAT_LABEL[c]} value={fmtMoney(t.byCat[c] / t.pieces)} />)}
+            {CATS.map(c => t.catPP[c] > 0 && <KV key={c} label={CAT_LABEL[c]} value={fmtMoney(t.catPP[c])} />)}
             <KV className="total" label="Себестоимость" value={fmtMoney(cpp)} />
             {avgPrice > 0 && <KV label="Продаём в среднем по" value={fmtMoney(avgPrice)} />}
             {avgPrice > 0 && <KV label="Зарабатываем с проданной" value={`${fmtMoney(avgPrice - cpp)} · ${Math.round((avgPrice - cpp) / avgPrice * 100)}%`} valueClass={avgPrice - cpp < 0 ? 'neg' : 'pos'} />}
-            <div className="faint" style={{ fontSize:12, marginTop:8 }}>Расходы делим на выданные магазинам лепёшки (с бонусами и заменой возвратов): {t.pieces} шт{t.noCostDays.length ? ' — только за дни, где расходы внесены' : ''}</div>
+            <div className="faint" style={{ fontSize:12, marginTop:8 }}>Расходы делим на выданные магазинам лепёшки (с бонусами и заменой возвратов): {t.pieces} шт{t.noCostDays.length ? ' — только за дни, где расходы внесены' : ''}{t.stockCosts > 0 ? `. Покупки «надолго» (${fmtMoney(t.stockCosts)} за период) растянуты до следующей такой же покупки` : ''}{t.stockApprox.length ? `; по последним (${t.stockApprox.slice(0, 3).join(', ')}) — пока примерно` : ''}</div>
           </div>
         </>
       )}

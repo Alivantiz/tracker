@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { ChevronLeft, ChevronRight, Pencil, Search, X, Plus, Clock } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Pencil, Search, X, Plus, Clock, CalendarRange } from 'lucide-react'
 import { supabase, must } from '../supabase'
 import { useAuth } from '../auth'
 import { saveSale, saveBaked, saveInsert, saveUpdate, saveDelete, pendingSaleFields, pendingBaked, pendingExpenseOps, hasPendingFor } from '../save'
@@ -111,8 +111,8 @@ export default function DayView() {
   function setBakedValue(n) {
     setBaked(n); setBakedSheet(false); saveBaked(date, n)
   }
-  function addExpense(name, amount, category) {
-    const row = { id: uuid(), name, amount, category, created_at: new Date().toISOString() }
+  function addExpense(name, amount, category, stock = false) {
+    const row = { id: uuid(), name, amount, category, stock: !!stock, created_at: new Date().toISOString() }
     setExpenses(prev => [...prev, row])
     saveInsert('expenses', row, date)
   }
@@ -403,17 +403,17 @@ function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove
           <div className="section-label">Быстро добавить</div>
           <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
             {templates.map(t => (
-              <button key={t.id} className="chip" onClick={() => onAdd(t.name, Number(t.amount) || 0, TPL_CAT[t.category] || '💸 Расходы')}>
+              <button key={t.id} className="chip" onClick={() => onAdd(t.name, Number(t.amount) || 0, TPL_CAT[t.category] || '💸 Расходы', t.stock)}>
                 {t.name}{Number(t.amount) ? <span className="count">{fmtMoney(t.amount)}</span> : null}
               </button>
             ))}
           </div>
         </>
       )}
-      {materials.length > 0 && <MaterialPicker materials={materials} onAdd={(m, qty) => onAdd(`${m.name} × ${qty} ${m.unit}`, qty * (Number(m.price_per_unit) || 0), m.category || '💸 Расходы')} />}
+      {materials.length > 0 && <MaterialPicker materials={materials} onAdd={(m, qty) => onAdd(`${m.name} × ${qty} ${m.unit}`, qty * (Number(m.price_per_unit) || 0), m.category || '💸 Расходы', m.stock)} />}
 
       {adding
-        ? <NewExpense onCancel={() => setAdding(false)} onSave={(n, a, c) => { onAdd(n, a, c); setAdding(false) }} />
+        ? <NewExpense onCancel={() => setAdding(false)} onSave={(n, a, c, st) => { onAdd(n, a, c, st); setAdding(false) }} />
         : <button className="btn btn-secondary btn-block" style={{ marginTop:12 }} onClick={() => setAdding(true)}><Plus size={16} strokeWidth={1.75} />Другой расход</button>}
 
       {CATS.map(cat => {
@@ -428,6 +428,8 @@ function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove
                   <input className="input" value={e.name || ''} placeholder="Название" onChange={ev => onUpdate(e.id, { name: ev.target.value })} style={{ flex:1.6, background:'none', border:'none', padding:'8px 4px' }} />
                   <input className="input num" type="number" inputMode="decimal" value={e.amount || ''} placeholder="₸"
                     onChange={ev => onUpdate(e.id, { amount: Math.max(0, parseFloat(ev.target.value) || 0) })} style={{ flex:1, textAlign:'right' }} />
+                  <button className={'icon-btn ' + (e.stock ? 'accent' : 'faint')} onClick={() => onUpdate(e.id, { stock: !e.stock })}
+                    aria-label={e.stock ? 'Надолго: включено' : 'Надолго: выключено'} aria-pressed={!!e.stock} title="Надолго — хватит на несколько дней"><CalendarRange size={18} strokeWidth={1.5} /></button>
                   <button className="icon-btn" onClick={() => confirm('Удалить расход?') && onRemove(e.id)} aria-label="Удалить"><X size={18} strokeWidth={1.5} /></button>
                 </div>
               ))}
@@ -435,6 +437,8 @@ function ExpensesTab({ expenses, materials, templates, onAdd, onUpdate, onRemove
           </div>
         )
       })}
+      {expenses.some(e => e.stock) && <div className="faint" style={{ fontSize:13, margin:'8px 4px 0', display:'flex', gap:6, alignItems:'center' }}>
+        <CalendarRange size={14} className="accent" /> Надолго — в отчёте растянется до следующей такой же покупки</div>}
       {expenses.length === 0 && <div className="empty">Расходов за этот день нет</div>}
       {expenses.length > 0 && <div className="card" style={{ marginTop:16 }}><KV label="Всего расходов" value={fmtMoney(total)} className="total" /></div>}
     </>
@@ -445,6 +449,7 @@ function NewExpense({ onSave, onCancel }) {
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
   const [cat, setCat] = useState('💸 Расходы')
+  const [stock, setStock] = useState(false)
   const a = Math.max(0, parseFloat(amount) || 0)
   return (
     <div className="card" style={{ marginTop:12 }}>
@@ -452,9 +457,10 @@ function NewExpense({ onSave, onCancel }) {
         <input className="input" placeholder="Что купили или за что платили" value={name} autoFocus onChange={e => setName(e.target.value)} />
         <input className="input big" type="number" inputMode="decimal" placeholder="Сумма, ₸" value={amount} onChange={e => setAmount(e.target.value.replace('-', ''))} />
         <Segmented value={cat} onChange={setCat} options={CATS.map(c => ({ value: c, label: CAT_LABEL[c] }))} />
+        <StockToggle value={stock} onChange={setStock} />
         <div className="btn-row">
           <button className="btn btn-secondary" onClick={onCancel}>Отмена</button>
-          <button className="btn btn-primary" disabled={!name.trim() || !a} onClick={() => onSave(name.trim(), a, cat)}>Добавить</button>
+          <button className="btn btn-primary" disabled={!name.trim() || !a} onClick={() => onSave(name.trim(), a, cat, stock)}>Добавить</button>
         </div>
       </div>
     </div>
@@ -481,5 +487,18 @@ function MaterialPicker({ materials, onAdd }) {
         </div>
       </div>
     </>
+  )
+}
+
+// Переключатель «Надолго»: покупка на несколько дней (дрожжи, масло, аренда)
+export function StockToggle({ value, onChange }) {
+  return (
+    <label className="row" style={{ padding:'4px 0', minHeight:0, cursor:'pointer', gap:12 }}>
+      <span className="row-main">
+        <span className="row-title" style={{ display:'flex', gap:8, alignItems:'center' }}><CalendarRange size={16} className={value ? 'accent' : 'muted'} /> Надолго</span>
+        <span className="row-sub" style={{ display:'block' }}>Хватит на несколько дней: в отчёте растянется до следующей такой же покупки</span>
+      </span>
+      <input type="checkbox" checked={!!value} onChange={e => onChange(e.target.checked)} style={{ width:22, height:22, accentColor:'var(--accent)' }} />
+    </label>
   )
 }

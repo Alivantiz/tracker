@@ -5,6 +5,8 @@ import { pushSupported, pushStatus, enablePush, disablePush, isStandalone, isIOS
 import { useAuth } from '../auth'
 import { Loading, ErrorBox, useLoad, Sheet, Segmented } from '../ui'
 import { fmtMoney, normalize, CATS, CAT_LABEL } from '../utils'
+import { StockToggle } from './DayView'
+import { waPhone } from './DebtsView'
 import ClearSheet from './ClearSheet'
 
 const TPL_CATS = [{ value:'Закупы', label:'Закупы' }, { value:'Расходы', label:'Расходы' }, { value:'Зарплата', label:'Зарплата' }]
@@ -86,7 +88,7 @@ function OwnerSettings() {
           <button key={s.id} className="row" onClick={() => setSheet({ type:'shop', item:s })}>
             <div className="row-main">
               <div className="row-title">{s.name}</div>
-              {(couriers.length > 0 || s.phone) && <div className="row-sub">{[couriers.length > 0 && courierName(s.courier_id), s.phone].filter(Boolean).join(' · ')}</div>}
+              {(couriers.length > 0 || s.contacts?.length > 0) && <div className="row-sub">{[couriers.length > 0 && courierName(s.courier_id), s.contacts?.length ? (s.contacts.length === 1 ? s.contacts[0].phone : `${s.contacts.length} телефона`) : null].filter(Boolean).join(' · ')}</div>}
             </div>
             <span className={'row-value ' + (s.default_price ? '' : 'faint')}>{s.default_price ? fmtMoney(s.default_price) : 'без цены'}</span>
           </button>
@@ -116,7 +118,7 @@ function OwnerSettings() {
       <div className="group">
         {templates.map(t => (
           <button key={t.id} className="row" onClick={() => setSheet({ type:'tpl', item:t })}>
-            <div className="row-main"><div className="row-title">{t.name}</div><div className="row-sub">{t.category}</div></div>
+            <div className="row-main"><div className="row-title">{t.name}</div><div className="row-sub">{t.category}{t.stock ? ' · надолго' : ''}</div></div>
             <span className="row-value">{fmtMoney(t.amount)}</span>
           </button>
         ))}
@@ -128,7 +130,7 @@ function OwnerSettings() {
       <div className="group">
         {materials.map(m => (
           <button key={m.id} className="row" onClick={() => setSheet({ type:'mat', item:m })}>
-            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}</div></div>
+            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}{m.stock ? ' · надолго' : ''}</div></div>
             <span className="row-value">{fmtMoney(m.price_per_unit)} <span className="faint">/ {m.unit}</span></span>
           </button>
         ))}
@@ -162,7 +164,11 @@ function OwnerSettings() {
 function Err({ text }) { return text ? <div className="neg" style={{ fontSize:14, marginTop:12 }}>{text}</div> : null }
 
 function ShopSheet({ shop, shops, couriers, onClose }) {
-  const [f, setF] = useState({ name: shop?.name || '', price: shop?.default_price ? String(shop.default_price) : '', courier: shop?.courier_id || '', phone: shop?.phone || '' })
+  const [f, setF] = useState({ name: shop?.name || '', price: shop?.default_price ? String(shop.default_price) : '', courier: shop?.courier_id || '' })
+  const [contacts, setContacts] = useState(() => {
+    const c = Array.isArray(shop?.contacts) ? shop.contacts : []
+    return c.length ? c.map(x => ({ name: x.name || '', phone: x.phone || '' })) : shop?.phone ? [{ name:'', phone: shop.phone }] : []
+  })
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   async function save() {
     const name = f.name.trim(), price = f.price === '' ? 0 : num(f.price)
@@ -170,9 +176,10 @@ function ShopSheet({ shop, shops, couriers, onClose }) {
     if (price === null) return setErr('Цена — число, не меньше нуля')
     if (shops.some(s => s.id !== shop?.id && normalize(s.name) === normalize(name))) return setErr('Магазин с таким названием уже есть')
     setBusy(true)
-    const phone = f.phone.trim()
-    if (phone && phone.replace(/\D/g, '').length < 10) return setErr('Телефон — 10 или 11 цифр, например 8 707 123 45 67')
-    const row = { name, default_price: price, courier_id: f.courier || null, phone: phone || null }
+    const list = contacts.map(c => ({ name: c.name.trim(), phone: c.phone.trim() })).filter(c => c.phone)
+    const bad = list.find(c => !waPhone(c.phone))
+    if (bad) return setErr(`Телефон «${bad.phone}» — нужно 10 или 11 цифр, например 8 707 123 45 67`)
+    const row = { name, default_price: price, courier_id: f.courier || null, contacts: list, phone: list[0]?.phone || null }
     const { error } = shop
       ? await supabase.from('shops').update(row).eq('id', shop.id)
       : await supabase.from('shops').insert({ ...row, sort_order: shops.reduce((a, s) => Math.max(a, s.sort_order || 0), 0) + 1 })
@@ -192,8 +199,7 @@ function ShopSheet({ shop, shops, couriers, onClose }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Название</span>
           <input className="input" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} autoFocus={!shop} /></label>
-        <label className="field"><span className="field-label">Телефон для WhatsApp</span>
-          <input className="input" type="tel" inputMode="tel" value={f.phone} placeholder="8 707 123 45 67" onChange={e => setF({ ...f, phone: e.target.value })} /></label>
+        <ContactsEditor contacts={contacts} onChange={setContacts} />
         <label className="field"><span className="field-label">Цена за лепёшку, ₸</span>
           <input className="input" inputMode="decimal" value={f.price} placeholder="0" onChange={e => setF({ ...f, price: e.target.value })} /></label>
         {couriers.length > 0 && (
@@ -211,13 +217,13 @@ function ShopSheet({ shop, shops, couriers, onClose }) {
 }
 
 function TplSheet({ tpl, templates, onClose }) {
-  const [f, setF] = useState({ name: tpl?.name || '', amount: tpl ? String(tpl.amount ?? '') : '', category: tpl?.category || 'Расходы' })
+  const [f, setF] = useState({ name: tpl?.name || '', amount: tpl ? String(tpl.amount ?? '') : '', category: tpl?.category || 'Расходы', stock: !!tpl?.stock })
   const [err, setErr] = useState('')
   async function save() {
     const name = f.name.trim(), amount = num(f.amount)
     if (!name) return setErr('Введи название')
     if (amount === null) return setErr('Сумма — число, не меньше нуля')
-    const row = { name, amount, category: f.category }
+    const row = { name, amount, category: f.category, stock: f.stock }
     const { error } = tpl ? await supabase.from('expense_templates').update(row).eq('id', tpl.id)
       : await supabase.from('expense_templates').insert({ ...row, sort_order: templates.reduce((a, t) => Math.max(a, t.sort_order || 0), 0) + 1 })
     if (error) return setErr('Не получилось: ' + error.message)
@@ -238,6 +244,7 @@ function TplSheet({ tpl, templates, onClose }) {
         <label className="field"><span className="field-label">Сумма, ₸</span>
           <input className="input" inputMode="decimal" value={f.amount} placeholder="5000" onChange={e => setF({ ...f, amount: e.target.value })} /></label>
         <div className="field"><span className="field-label">Раздел</span><Segmented options={TPL_CATS} value={f.category} onChange={c => setF({ ...f, category: c })} /></div>
+        <StockToggle value={f.stock} onChange={v => setF({ ...f, stock: v })} />
       </div>
       <Err text={err} />
       {tpl && <button className="btn btn-danger btn-block" style={{ marginTop:16 }} onClick={remove}><Trash2 size={16} /> Удалить</button>}
@@ -246,13 +253,13 @@ function TplSheet({ tpl, templates, onClose }) {
 }
 
 function MatSheet({ mat, materials, onClose }) {
-  const [f, setF] = useState({ name: mat?.name || '', unit: mat?.unit || 'шт', price: mat ? String(mat.price_per_unit ?? '') : '', category: mat?.category || '📦 Закупы' })
+  const [f, setF] = useState({ name: mat?.name || '', unit: mat?.unit || 'шт', price: mat ? String(mat.price_per_unit ?? '') : '', category: mat?.category || '📦 Закупы', stock: !!mat?.stock })
   const [err, setErr] = useState('')
   async function save() {
     const name = f.name.trim(), price = num(f.price)
     if (!name) return setErr('Введи название')
     if (price === null) return setErr('Цена — число, не меньше нуля')
-    const row = { name, unit: f.unit.trim() || 'шт', price_per_unit: price, category: f.category }
+    const row = { name, unit: f.unit.trim() || 'шт', price_per_unit: price, category: f.category, stock: f.stock }
     const { error } = mat ? await supabase.from('materials').update(row).eq('id', mat.id)
       : await supabase.from('materials').insert({ ...row, sort_order: materials.reduce((a, m) => Math.max(a, m.sort_order || 0), 0) + 1 })
     if (error) return setErr('Не получилось: ' + error.message)
@@ -277,6 +284,7 @@ function MatSheet({ mat, materials, onClose }) {
             <input className="input" inputMode="decimal" value={f.price} placeholder="8500" onChange={e => setF({ ...f, price: e.target.value })} /></label>
         </div>
         <div className="field"><span className="field-label">Раздел расходов</span><Segmented options={MAT_CATS} value={f.category} onChange={c => setF({ ...f, category: c })} /></div>
+        <StockToggle value={f.stock} onChange={v => setF({ ...f, stock: v })} />
       </div>
       <Err text={err} />
       {mat && <button className="btn btn-danger btn-block" style={{ marginTop:16 }} onClick={remove}><Trash2 size={16} /> Удалить</button>}
@@ -538,5 +546,34 @@ function PushSection() {
       <div className="section-label">Напоминания</div>
       <div className="card">{body}<Err text={err} /></div>
     </>
+  )
+}
+
+// Телефоны магазина: продавцы бывают сменные, у каждого свой номер
+function ContactsEditor({ contacts, onChange }) {
+  const canPick = 'contacts' in navigator && 'select' in (navigator.contacts || {})
+  const set = (i, k, v) => onChange(contacts.map((c, j) => j === i ? { ...c, [k]: v } : c))
+  async function pick() {
+    try {
+      const res = await navigator.contacts.select(['name', 'tel'], { multiple: true })
+      const add = res.flatMap(r => (r.tel || []).slice(0, 1).map(t => ({ name: (r.name || [])[0] || '', phone: t })))
+      if (add.length) onChange([...contacts.filter(c => c.phone.trim()), ...add])
+    } catch { /* отменил */ }
+  }
+  return (
+    <div className="field">
+      <span className="field-label">Телефоны продавцов для WhatsApp</span>
+      {contacts.map((c, i) => (
+        <div key={i} style={{ display:'flex', gap:8, marginBottom:8 }}>
+          <input className="input" style={{ flex:1 }} placeholder="Имя" value={c.name} onChange={e => set(i, 'name', e.target.value)} />
+          <input className="input" style={{ flex:1.4 }} type="tel" inputMode="tel" placeholder="8 707 123 45 67" value={c.phone} onChange={e => set(i, 'phone', e.target.value)} />
+          <button type="button" className="icon-btn" aria-label="Убрать телефон" onClick={() => onChange(contacts.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+        </div>
+      ))}
+      <div style={{ display:'flex', gap:8 }}>
+        <button type="button" className="btn btn-secondary" style={{ flex:1 }} onClick={() => onChange([...contacts, { name:'', phone:'' }])}><Plus size={16} /> Добавить телефон</button>
+        {canPick && <button type="button" className="btn btn-secondary" style={{ flex:1 }} onClick={pick}>Из контактов</button>}
+      </div>
+    </div>
   )
 }
