@@ -147,6 +147,10 @@ export default function DayView() {
   const cash = stats.byPayment['Наличка'] + extraCash
   const kaspi = stats.byPayment['Каспи'] + extraKaspi
   const received = cash + kaspi
+  const todayPaid = stats.byPayment['Наличка'] + stats.byPayment['Каспи']   // оплачено за сегодняшние продажи
+  const oldPaid = extraCash + extraKaspi                                     // оплаты прошлых долгов
+  const sumOf = f => scopeSales.reduce((a, x) => a + (Number(x[f]) || 0) * (Number(x.price) || 0), 0)
+  const grossSum = sumOf('quantity'), retSum = sumOf('returns'), bonusSum = sumOf('bonus')
   const doneCount = myShops.length - todo.length
   const remaining = dayRemaining(baked, stats.given)
   const myDebt = myShops.reduce((a, s) => a + Math.max(0, liveDebt(s.id)), 0)
@@ -211,7 +215,7 @@ export default function DayView() {
 
           <div className="stats" style={{ marginTop:12 }}>
             <Stat label="Продано на" value={money(stats.revenue)} />
-            <Stat label="Получено" value={money(received)} note={received ? `наличными ${money(cash)} · Каспи ${money(kaspi)}` : null} />
+            <Stat label="Получено" value={money(received)} note={received ? (oldPaid > 0 ? `за сегодня ${money(todayPaid)} · старые долги ${money(oldPaid)}` : `наличными ${money(cash)} · Каспи ${money(kaspi)}`) : null} />
             {isOwner
               ? <>
                   <Stat label="Расходы" value={money(stats.totalCosts)} />
@@ -262,16 +266,24 @@ export default function DayView() {
             <>
               <div className="section-label">Итого за день</div>
               <div className="card">
-                <KV label="Продано" value={`${stats.sold} шт`} />
-                {stats.returns > 0 && <KV label="Возврат" value={`${stats.returns} шт`} />}
-                {stats.bonus > 0 && <KV label="Бонус" value={`${stats.bonus} шт`} />}
-                <KV label="Продано на" value={money(stats.revenue)} className="total" />
-                <KV label="Наличными" value={money(cash)} />
-                <KV label="Каспи" value={money(kaspi)} />
-                {(extraCash + extraKaspi) > 0 && <KV label="из них оплаты прошлых долгов" value={money(extraCash + extraKaspi)} valueClass="muted" />}
-                {Math.abs(stats.revenue - received) > 0.5 && (
-                  <KV label={stats.revenue > received ? 'Ушло в долг' : 'Получено сверх продаж'} value={money(Math.abs(stats.revenue - received))} valueClass={stats.revenue > received ? 'accent' : ''} />
-                )}
+                <KV label={`Отдали ${stats.sold} шт`} value={money(grossSum)} />
+                {stats.returns > 0 && <KV label={`Возврат ${stats.returns} шт`} value={'−' + money(retSum)} />}
+                <KV label={`Продано ${stats.net} шт на`} value={money(stats.revenue)} className="total" />
+                {stats.bonus > 0 && <KV label={`Бонусом ${stats.bonus} шт`} value={<span className="muted">бесплатно, по цене {money(bonusSum)}</span>} />}
+
+                <div className="field-label" style={{ marginTop:14 }}>Деньги за сегодняшние продажи</div>
+                <KV label="Наличными" value={money(stats.byPayment['Наличка'])} />
+                <KV label="Каспи" value={money(stats.byPayment['Каспи'])} />
+                {stats.revenue - todayPaid > 0.5 && <KV label="Не заплатили — в долг" value={money(stats.revenue - todayPaid)} valueClass="accent" />}
+                {todayPaid - stats.revenue > 0.5 && <KV label="Заплатили больше — в зачёт" value={money(todayPaid - stats.revenue)} valueClass="pos" />}
+
+                {oldPaid > 0 && <>
+                  <div className="field-label" style={{ marginTop:14 }}>Оплаты старых долгов</div>
+                  {extraCash > 0 && <KV label="Наличными" value={money(extraCash)} />}
+                  {extraKaspi > 0 && <KV label="Каспи" value={money(extraKaspi)} />}
+                </>}
+                <KV label="Всего денег за день" value={money(received)} className="total" />
+                {oldPaid > 0 && <div className="faint" style={{ fontSize:12 }}>наличными {money(cash)} · Каспи {money(kaspi)}</div>}
               </div>
             </>
           )}

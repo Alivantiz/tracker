@@ -96,7 +96,7 @@ export function allocateStock(buys, allDays, today) {
 }
 
 function summarize({ days, payments, from, to }, stock) {
-  const t = { dailyCosts:0, stockCosts:0, byCatDaily:{}, byCatStock:{}, costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
+  const t = { grossSum:0, retSum:0, bonusSum:0, saleCash:0, saleKaspi:0, extraCash:0, extraKaspi:0, dailyCosts:0, stockCosts:0, byCatDaily:{}, byCatStock:{}, costPieces:0, noCostPieces:0, noCostDays:[], baked:0, sold:0, returns:0, bonus:0, revenue:0, cash:0, kaspi:0, costs:0, byCat:{}, byShop:{}, byDay:[] }
   CATS.forEach(c => { t.byCat[c] = 0; t.byCatDaily[c] = 0; t.byCatStock[c] = 0 })
   const byDate = {}
   days.forEach(d => {
@@ -108,6 +108,9 @@ function summarize({ days, payments, from, to }, stock) {
       t.sold += s.quantity || 0; t.returns += s.returns || 0; t.bonus += s.bonus || 0
       t.revenue += v; dayRev += v
       t.cash += Number(s.paid_cash) || 0; t.kaspi += Number(s.paid_kaspi) || 0
+      t.saleCash += Number(s.paid_cash) || 0; t.saleKaspi += Number(s.paid_kaspi) || 0
+      const pr = Number(s.price) || 0
+      t.grossSum += (s.quantity || 0) * pr; t.retSum += (s.returns || 0) * pr; t.bonusSum += (s.bonus || 0) * pr
       const b = t.byShop[s.shop_id] ||= { qty:0, returns:0, bonus:0, revenue:0, paid:0 }
       b.qty += s.quantity || 0; b.returns += s.returns || 0; b.bonus += s.bonus || 0; b.revenue += v; b.paid += salePaid(s)
     })
@@ -133,8 +136,8 @@ function summarize({ days, payments, from, to }, stock) {
   t.byDay = Object.values(byDate).filter(x => x.revenue || x.costs).sort((a, b) => a.date.localeCompare(b.date))
     .map(x => ({ ...x, profit: x.revenue - x.costs }))
   payments.filter(p => p.kind !== 'adjust').forEach(p => {
-    if (p.method === 'Каспи') t.kaspi += Number(p.amount) || 0
-    else t.cash += Number(p.amount) || 0
+    if (p.method === 'Каспи') { t.kaspi += Number(p.amount) || 0; t.extraKaspi += Number(p.amount) || 0 }
+    else { t.cash += Number(p.amount) || 0; t.extraCash += Number(p.amount) || 0 }
     const b = t.byShop[p.shop_id] ||= { qty:0, returns:0, bonus:0, revenue:0, paid:0 }
     b.paid += Number(p.amount) || 0
   })
@@ -254,7 +257,7 @@ function ReportBody({ period, range, t, prev, refs }) {
       <div className="section-label">Деньги</div>
       <div className="stats">
         <Stat label="Продано на" value={fmtMoney(t.revenue)} />
-        <Stat label="Получено всего" value={fmtMoney(t.received)} />
+        <Stat label="Получено всего" value={fmtMoney(t.received)} note={t.extraCash + t.extraKaspi > 0 ? `за продажи периода ${fmtMoney(t.saleCash + t.saleKaspi)} · старые долги ${fmtMoney(t.extraCash + t.extraKaspi)}` : null} />
         <Stat label="Наличными" value={fmtMoney(t.cash)} note={t.received ? `${Math.round(t.cash / t.received * 100)}% денег` : null} />
         <Stat label="Каспи" value={fmtMoney(t.kaspi)} note={t.received ? `${Math.round(t.kaspi / t.received * 100)}% денег` : null} />
         <Stat label={debtChange >= 0 ? 'Ушло в долг' : 'Погашено долгов'} value={fmtMoney(Math.abs(debtChange))} valueClass={debtChange > 0.5 ? 'accent' : ''} />
@@ -278,8 +281,10 @@ function ReportBody({ period, range, t, prev, refs }) {
       <div className="section-label">Лепёшки</div>
       <div className="stats">
         <Stat label="Испечено" value={`${t.baked} шт`} />
-        <Stat label="Продано, без возвратов" value={`${t.net} шт`} note={t.sold ? `возврат ${t.returns} шт, ${Math.round(t.returns / t.sold * 100)}%` : null} />
-        {t.bonus > 0 && <Stat label="Бонусом" value={`${t.bonus} шт`} />}
+        <Stat label="Продано, без возвратов" value={`${t.net} шт`} note={`на ${fmtMoney(t.revenue)}`} />
+        <Stat label="Отдали магазинам" value={`${t.sold} шт`} note={`на ${fmtMoney(t.grossSum)}`} />
+        {t.returns > 0 && <Stat label="Возврат" value={`${t.returns} шт`} note={`−${fmtMoney(t.retSum)} · ${t.sold ? Math.round(t.returns / t.sold * 100) : 0}%`} valueClass={t.sold && t.returns / t.sold > 0.1 ? 'neg' : ''} />}
+        {t.bonus > 0 && <Stat label="Бонусом" value={`${t.bonus} шт`} note={`бесплатно, по цене ${fmtMoney(t.bonusSum)}`} />}
         {unsold > 0 && t.baked > 0 && <Stat label="Не ушло с рук" value={`${unsold} шт`} />}
       </div>
 
