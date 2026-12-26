@@ -11,6 +11,7 @@ import ClearSheet from './ClearSheet'
 
 const TPL_CATS = [{ value:'Закупы', label:'Закупы' }, { value:'Расходы', label:'Расходы' }, { value:'Зарплата', label:'Зарплата' }]
 const MAT_CATS = CATS.map(c => ({ value:c, label:CAT_LABEL[c] }))
+const SETTINGS_TABS = [{ value:'shops', label:'Магазины' }, { value:'costs', label:'Расходы' }, { value:'people', label:'Люди' }, { value:'other', label:'Прочее' }]
 const LOGIN_RE = /^[a-z0-9_.-]{3,}$/
 const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) && n >= 0 ? n : null }
 
@@ -33,6 +34,7 @@ function useToast() {
 }
 
 function OwnerSettings() {
+  const [tab, setTab] = useState(() => sessionStorage.getItem('settings-tab') || 'shops')
   const [toast, toastEl] = useToast()
   const [sheet, setSheet] = useState(null)   // { type, item }
   const [showArchived, setShowArchived] = useState(false)
@@ -46,7 +48,7 @@ function OwnerSettings() {
     return { shops, materials, templates, staff }
   }, [])
   if (q.error) return <ErrorBox error={q.error} onRetry={q.reload} />
-  if (q.loading || !q.data) return <Loading />
+  if (!q.data) return <Loading />   // при обновлении после сохранения экран не сбрасываем — список остаётся на месте
   const { shops, materials, templates, staff } = q.data
   const couriers = staff.filter(p => p.role === 'courier')
   const active = shops.filter(s => !s.archived), archived = shops.filter(s => s.archived)
@@ -62,24 +64,12 @@ function OwnerSettings() {
   return (
     <div className="page">
       {toastEl}
-      <div className="topbar"><div className="title">Настройки</div></div>
-
-      <div className="section-label">Люди</div>
-      <div className="group">
-        {staff.map(p => (
-          <button key={p.id} className="row" onClick={() => setSheet({ type:'person', item:p })}>
-            <div className="row-main">
-              <div className="row-title">{p.name}</div>
-              <div className="row-sub">
-                {p.login} · {p.role === 'owner' ? 'владелец, видит всё' : `развозчик, магазинов: ${active.filter(s => s.courier_id === p.id).length}`}
-              </div>
-            </div>
-            <ChevronRight size={18} className="faint" />
-          </button>
-        ))}
-        <button className="row link" onClick={() => setSheet({ type:'newPerson' })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить развозчика</span></button>
+      <div className="topbar">
+        <div className="title">Настройки</div>
+        <div style={{ marginTop:12 }}><Segmented options={SETTINGS_TABS} value={tab} onChange={t => { setTab(t); sessionStorage.setItem('settings-tab', t); window.scrollTo(0, 0) }} /></div>
       </div>
 
+      {tab === 'shops' && <>
       <div className="section-label"><span>Магазины · {active.length}</span>
         {active.length > 1 && <button className="link" style={{ fontSize:13 }} onClick={() => setSheet({ type:'order' })}>Порядок по маршруту</button>}
       </div>
@@ -113,6 +103,20 @@ function OwnerSettings() {
         </>
       )}
 
+      </>}
+      {tab === 'costs' && <>
+      <div className="section-label">Закуп: материалы</div>
+      <div className="muted" style={{ fontSize:13, margin:'-4px 4px 8px' }}>Цена за единицу: в расходах выбираешь материал и вводишь количество</div>
+      <div className="group">
+        {materials.map(m => (
+          <button key={m.id} className="row" onClick={() => setSheet({ type:'mat', item:m })}>
+            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}{m.stock ? ' · надолго' : ''}</div></div>
+            <span className="row-value">{fmtMoney(m.price_per_unit)} <span className="faint">/ {m.unit}</span></span>
+          </button>
+        ))}
+        <button className="row link" onClick={() => setSheet({ type:'mat', item:null })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить</span></button>
+      </div>
+
       <div className="section-label">Быстрые расходы</div>
       <div className="muted" style={{ fontSize:13, margin:'-4px 4px 8px' }}>Появляются кнопками во вкладке расходов дня</div>
       <div className="group">
@@ -125,18 +129,26 @@ function OwnerSettings() {
         <button className="row link" onClick={() => setSheet({ type:'tpl', item:null })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить</span></button>
       </div>
 
-      <div className="section-label">Материалы</div>
-      <div className="muted" style={{ fontSize:13, margin:'-4px 4px 8px' }}>Цена за единицу: в расходах выбираешь материал и вводишь количество</div>
+      </>}
+      {tab === 'people' && <>
+      <div className="section-label">Люди</div>
       <div className="group">
-        {materials.map(m => (
-          <button key={m.id} className="row" onClick={() => setSheet({ type:'mat', item:m })}>
-            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}{m.stock ? ' · надолго' : ''}</div></div>
-            <span className="row-value">{fmtMoney(m.price_per_unit)} <span className="faint">/ {m.unit}</span></span>
+        {staff.map(p => (
+          <button key={p.id} className="row" onClick={() => setSheet({ type:'person', item:p })}>
+            <div className="row-main">
+              <div className="row-title">{p.name}</div>
+              <div className="row-sub">
+                {p.login} · {p.role === 'owner' ? 'владелец, видит всё' : `развозчик, магазинов: ${active.filter(s => s.courier_id === p.id).length}`}
+              </div>
+            </div>
+            <ChevronRight size={18} className="faint" />
           </button>
         ))}
-        <button className="row link" onClick={() => setSheet({ type:'mat', item:null })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить</span></button>
+        <button className="row link" onClick={() => setSheet({ type:'newPerson' })}><span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Добавить развозчика</span></button>
       </div>
 
+      </>}
+      {tab === 'other' && <>
       <BackupSection />
 
       <div className="section-label">Старые записи</div>
@@ -149,6 +161,7 @@ function OwnerSettings() {
       </div>
 
       <AccountSection />
+      </>}
 
       {sheet?.type === 'clear' && <ClearSheet onClose={changed => { setSheet(null); if (changed) q.reload() }} />}
       {sheet?.type === 'order' && <OrderSheet shops={active} onClose={close} />}

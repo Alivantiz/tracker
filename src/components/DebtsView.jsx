@@ -33,7 +33,7 @@ export default function DebtsView() {
   }, [])
 
   if (q.error) return <ErrorBox error={q.error} onRetry={q.reload} />
-  if (q.loading) return <Loading />
+  if (!q.data) return <Loading />
 
   const { shops, balances, staff, cash } = q.data
   const couriers = staff.filter(p => p.role === 'courier')

@@ -254,7 +254,9 @@ function ReportBody({ period, range, t, prev, refs }) {
       <div className="section-label">Деньги</div>
       <div className="stats">
         <Stat label="Продано на" value={fmtMoney(t.revenue)} />
-        <Stat label="Получено" value={fmtMoney(t.received)} note={`наличными ${fmtMoney(t.cash)} · Каспи ${fmtMoney(t.kaspi)}`} />
+        <Stat label="Получено всего" value={fmtMoney(t.received)} />
+        <Stat label="Наличными" value={fmtMoney(t.cash)} note={t.received ? `${Math.round(t.cash / t.received * 100)}% денег` : null} />
+        <Stat label="Каспи" value={fmtMoney(t.kaspi)} note={t.received ? `${Math.round(t.kaspi / t.received * 100)}% денег` : null} />
         <Stat label={debtChange >= 0 ? 'Ушло в долг' : 'Погашено долгов'} value={fmtMoney(Math.abs(debtChange))} valueClass={debtChange > 0.5 ? 'accent' : ''} />
         <Stat label="Долги сейчас" value={fmtMoney(debtNow)} valueClass={debtNow > 0.5 ? 'accent' : ''} />
       </div>

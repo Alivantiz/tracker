@@ -105,9 +105,16 @@ export function Segmented({ options, value, onChange }) {
 
 export function Sheet({ children, onClose, title, subtitle, actions }) {
   useEffect(() => {
+    // запоминаем, где был список, и возвращаем туда после закрытия окна
+    const y = window.scrollY
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = prev }
+    return () => {
+      document.body.style.overflow = prev
+      window.scrollTo(0, y)
+      requestAnimationFrame(() => window.scrollTo(0, y))
+      setTimeout(() => window.scrollTo(0, y), 400)   // после обновления данных список мог перестроиться
+    }
   }, [])
   return (
     <div className="sheet-backdrop" onClick={onClose}>

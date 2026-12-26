@@ -21,7 +21,7 @@ export default function HistoryView() {
   }, [])
 
   if (q.error) return <ErrorBox error={q.error} onRetry={q.reload} />
-  if (q.loading || !q.data) return <Loading />
+  if (!q.data) return <Loading />
   const { days, shops } = q.data
   const filtered = days.filter(d => (!dateFrom || d.date >= dateFrom) && (!dateTo || d.date <= dateTo))
   const byMonth = {}
