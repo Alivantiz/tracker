@@ -110,7 +110,7 @@ function OwnerSettings() {
       <div className="group">
         {materials.map(m => (
           <button key={m.id} className="row" onClick={() => setSheet({ type:'mat', item:m })}>
-            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}{m.track ? ' · по расходу (склад)' : m.stock ? ' · надолго' : ''}</div></div>
+            <div className="row-main"><div className="row-title">{m.name}</div><div className="row-sub">{CAT_LABEL[m.category] || 'Расходы'}{m.track ? ' · по расходу (склад)' : Number(m.per_bag) > 0 ? ` · ${String(Number(m.per_bag)).replace('.', ',')} на мешок` : m.stock ? ' · надолго' : ''}</div></div>
             <span className="row-value">{fmtMoney(m.price_per_unit)} <span className="faint">/ {m.unit}</span></span>
           </button>
         ))}
@@ -266,13 +266,13 @@ function TplSheet({ tpl, templates, onClose }) {
 }
 
 function MatSheet({ mat, materials, onClose }) {
-  const [f, setF] = useState({ name: mat?.name || '', unit: mat?.unit || 'шт', price: mat ? String(mat.price_per_unit ?? '') : '', category: mat?.category || '📦 Закупы', stock: !!mat?.stock, track: !!mat?.track })
+  const [f, setF] = useState({ name: mat?.name || '', unit: mat?.unit || 'шт', price: mat ? String(mat.price_per_unit ?? '') : '', category: mat?.category || '📦 Закупы', stock: !!mat?.stock, track: !!mat?.track, perBag: mat?.per_bag ? String(Number(mat.per_bag)) : '' })
   const [err, setErr] = useState('')
   async function save() {
     const name = f.name.trim(), price = num(f.price)
     if (!name) return setErr('Введи название')
     if (price === null) return setErr('Цена — число, не меньше нуля')
-    const row = { name, unit: f.unit.trim() || 'шт', price_per_unit: price, category: f.category, stock: f.stock, track: f.track }
+    const row = { name, unit: f.unit.trim() || 'шт', price_per_unit: price, category: f.category, stock: f.stock, track: f.track, per_bag: f.track ? 0 : Math.max(0, num(f.perBag) || 0) }
     const { error } = mat ? await supabase.from('materials').update(row).eq('id', mat.id)
       : await supabase.from('materials').insert({ ...row, sort_order: materials.reduce((a, m) => Math.max(a, m.sort_order || 0), 0) + 1 })
     if (error) return setErr('Не получилось: ' + error.message)
@@ -304,6 +304,9 @@ function MatSheet({ mat, materials, onClose }) {
           </span>
           <input type="checkbox" checked={f.track} onChange={e => setF({ ...f, track: e.target.checked, stock: e.target.checked ? false : f.stock })} style={{ width:22, height:22, accentColor:'var(--accent)' }} />
         </label>
+        {!f.track && <label className="field"><span className="field-label">Сколько уходит на 1 мешок муки</span>
+          <input className="input" inputMode="decimal" value={f.perBag} placeholder="0 — не считать само" onChange={e => setF({ ...f, perBag: e.target.value })} />
+          <span className="faint" style={{ fontSize:12, display:'block', marginTop:6 }}>Например, рабочему 1 (за мешок). Когда во вкладке «День» закроешь мешки, этот расход поставится сам</span></label>}
         {!f.track && <StockToggle value={f.stock} onChange={v => setF({ ...f, stock: v })} />}
       </div>
       <Err text={err} />

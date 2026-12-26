@@ -51,7 +51,7 @@ export default function WarehouseView() {
   const days = since ? daysBetween(since, todayStr()) + 1 : 0
   const bakedSince = since ? bakedDays.filter(d => d.date >= since).reduce((a, d) => a + (Number(d.baked) || 0), 0) : 0
   const salarySince = since ? salary.filter(d => d.date >= since).reduce((a, d) => a + d.expenses.reduce((x, e) => x + (Number(e.amount) || 0), 0), 0) : 0
-  const norms = since && bags > 0 ? materials.filter(m => !m.track).map(m => {
+  const norms = since && bags > 0 ? materials.filter(m => !m.track && !(Number(m.per_bag) > 0)).map(m => {
     const qty = moves.filter(x => x.material_id === m.id && x.kind === 'in' && x.date >= since).reduce((a, x) => a + Number(x.qty), 0)
     return qty > 0 ? { m, perBag: qty / bags } : null
   }).filter(Boolean) : []
@@ -105,11 +105,16 @@ export default function WarehouseView() {
 
       <div className="section-label">На 1 {flour?.unit || 'мешок'} уходит</div>
       <div className="card">
+        {materials.filter(m => Number(m.per_bag) > 0).length > 0 && <>
+          <div className="field-label">Ставится само при закрытии</div>
+          {materials.filter(m => Number(m.per_bag) > 0).map(m => <KV key={m.id} label={m.name} value={fmtMoney(Number(m.per_bag) * Number(m.price_per_unit))} />)}
+          <div style={{ height:8 }} />
+        </>}
         {!since ? <div className="muted" style={{ fontSize:14 }}>Начни отмечать закрытые мешки во вкладке «День» и вносить приход сюда. Через пару недель здесь появятся нормы: сколько лепёшек выходит с мешка и сколько уходит яиц, дрожжей, зарплаты.</div> : <>
           <div className="muted" style={{ fontSize:13, marginBottom:8 }}>Собираем данные: {days} дн., закрыто {fmtQty(bags)} {flour.unit}{days < 14 ? ' — пока мало, цифры приблизительные' : ''}</div>
           {bakedSince > 0 && <KV label="Лепёшек с одного" value={`${Math.round(bakedSince / bags)} шт`} />}
           <KV label={flour.name} value={fmtMoney(avgPrice(flour.id))} />
-          {salarySince > 0 && <KV label="Зарплата" value={fmtMoney(salarySince / bags)} />}
+          {salarySince > 0 && <KV label="Зарплата (вся)" value={fmtMoney(salarySince / bags)} />}
           {norms.map(n => <KV key={n.m.id} label={n.m.name} value={`${fmtQty(Math.round(n.perBag * 100) / 100)} ${n.m.unit} · ${fmtMoney(n.perBag * avgPrice(n.m.id))}`} />)}
         </>}
       </div>

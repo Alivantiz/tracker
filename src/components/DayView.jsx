@@ -410,7 +410,7 @@ function ExpensesTab({ expenses, materials, templates, date, onStockChanged, onA
   const [adding, setAdding] = useState(false)
   return (
     <>
-      {materials.some(m => m.track) && <BagsCard materials={materials.filter(m => m.track)} date={date} onChanged={onStockChanged} />}
+      {materials.some(m => m.track) && <BagsCard materials={materials.filter(m => m.track)} norms={materials.filter(m => !m.track && Number(m.per_bag) > 0)} date={date} onChanged={onStockChanged} />}
       {templates.length > 0 && (
         <>
           <div className="section-label">Быстро добавить</div>
@@ -522,7 +522,7 @@ export function StockToggle({ value, onChange }) {
 }
 
 // «Закрыл мешков»: расход муки за день ставится сам по средней цене прихода
-function BagsCard({ materials, date, onChanged }) {
+function BagsCard({ materials, norms = [], date, onChanged }) {
   const q = useLoad(async () => {
     const [moves, summary] = await Promise.all([
       must(supabase.from('stock_moves').select('id,material_id,qty').eq('date', date).eq('kind', 'use')),
@@ -573,7 +573,7 @@ function BagsCard({ materials, date, onChanged }) {
             </div>
           )
         })}
-        <div className="faint" style={{ fontSize:12 }}>{state || 'Расход за день появится ниже сам — по средней цене, по которой брал'}</div>
+        <div className="faint" style={{ fontSize:12 }}>{state || `Сами поставятся: мука по средней цене прихода${norms.map(n => `, ${n.name} ${fmtMoney(Number(n.per_bag) * Number(n.price_per_unit))} за мешок`).join('')}`}</div>
       </div>
     </>
   )
