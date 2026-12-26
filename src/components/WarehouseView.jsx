@@ -101,6 +101,8 @@ export default function WarehouseView() {
           </button>
         ))}
         {!debts.length && <div className="row muted">Долгов нет</div>}
+        <button className="row link" style={{ padding:'12px 16px', justifyContent:'flex-start' }} onClick={() => setSheet({ type:'olddebt' })}>
+          <span style={{ display:'inline-flex', gap:8, alignItems:'center' }}><Plus size={18} /> Старый долг (был до приложения)</span></button>
       </div>
 
       <div className="section-label">На 1 {flour?.unit || 'мешок'} уходит</div>
@@ -129,6 +131,7 @@ export default function WarehouseView() {
 
       {sheet?.type === 'in' && <InSheet materials={materials.filter(m => m.category !== '👷 Зарплата')} suppliers={suppliers} avgPrice={avgPrice} onClose={close} />}
       {sheet?.type === 'count' && <CountSheet materials={materials.filter(m => m.track || onHand[m.id])} onHand={onHand} onClose={close} />}
+      {sheet?.type === 'olddebt' && <OldDebtSheet suppliers={suppliers} onClose={close} />}
       {sheet?.type === 'supplier' && <SupplierSheet d={sheet.supplier} moves={moves} pays={pays} materials={materials} onClose={close} />}
     </div>
   )
@@ -137,7 +140,8 @@ export default function WarehouseView() {
 function MoveRow({ x, materials, onChanged }) {
   const m = materials.find(z => z.id === x.material_id)
   let title, sub, val
-  if (x.t === 'pay') { title = `Оплата: ${x.supplier}`; sub = x.method === 'Каспи' ? 'Каспи' : 'наличными'; val = '−' + fmtMoney(x.amount) }
+  if (x.t === 'pay' && x.kind === 'debt') { title = `Старый долг: ${x.supplier}`; sub = x.note || ''; val = '+' + fmtMoney(x.amount) }
+  else if (x.t === 'pay') { title = `Оплата: ${x.supplier}`; sub = x.method === 'Каспи' ? 'Каспи' : 'наличными'; val = '−' + fmtMoney(x.amount) }
   else if (x.kind === 'in') { title = `Приход: ${m?.name}`; sub = [x.supplier, `${fmtQty(x.qty)} × ${fmtMoney(x.price)}`, Number(x.paid) < Number(x.qty) * Number(x.price) - 0.5 ? `в долг ${fmtMoney(Number(x.qty) * Number(x.price) - Number(x.paid))}` : null].filter(Boolean).join(' · '); val = '+' + fmtQty(x.qty) + ' ' + (m?.unit || '') }
   else if (x.kind === 'use') { title = `Закрыли: ${m?.name}`; sub = 'со вкладки «День»'; val = '−' + fmtQty(x.qty) + ' ' + (m?.unit || '') }
   else if (x.kind === 'start') { title = `Начальный остаток: ${m?.name}`; sub = ''; val = fmtQty(x.qty) + ' ' + (m?.unit || '') }
@@ -256,7 +260,9 @@ function SupplierSheet({ d, moves, pays, materials, onClose }) {
   const name = d.supplier === 'Без поставщика' ? null : d.supplier
   const hist = [
     ...moves.filter(m => m.kind === 'in' && (m.supplier || null) === name).map(m => ({ date: m.date, label: `${materials.find(x => x.id === m.material_id)?.name} ${fmtQty(m.qty)} × ${fmtMoney(m.price)}`, v: -(Number(m.qty) * Number(m.price) - Number(m.paid)), paidNow: Number(m.paid) })),
-    ...pays.filter(p => p.supplier === d.supplier).map(p => ({ date: p.date, label: `Оплата ${p.method === 'Каспи' ? 'Каспи' : 'наличными'}`, v: Number(p.amount) })),
+    ...pays.filter(p => p.supplier === d.supplier).map(p => p.kind === 'debt'
+      ? ({ date: p.date, label: `Старый долг${p.note ? ': ' + p.note : ''}`, v: -Number(p.amount) })
+      : ({ date: p.date, label: `Оплата ${p.method === 'Каспи' ? 'Каспи' : 'наличными'}`, v: Number(p.amount) })),
   ].sort((a, b) => b.date.localeCompare(a.date))
   async function save() {
     setBusy(true)
@@ -285,6 +291,44 @@ function SupplierSheet({ d, moves, pays, materials, onClose }) {
         ))}
         {!hist.length && <div className="row muted">Пусто</div>}
       </div>
+    </Sheet>
+  )
+}
+
+// Долг поставщику, который был ещё до приложения: склад не меняется, только долг
+function OldDebtSheet({ suppliers, onClose }) {
+  const [f, setF] = useState({ supplier: '', bags: '', price: '', amount: '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const bags = num(f.bags) || 0, price = num(f.price) || 0
+  const amount = f.amount !== '' ? Math.max(0, num(f.amount) || 0) : bags * price
+  async function save() {
+    if (!f.supplier.trim()) return setErr('У кого брал?')
+    if (!(amount > 0)) return setErr('Сумма долга — больше нуля')
+    setBusy(true)
+    const note = bags > 0 ? `${fmtQty(bags)} мешков${price ? ' по ' + fmtMoney(price) : ''}` : null
+    const { error } = await supabase.from('supplier_payments').insert({ supplier: f.supplier.trim(), amount, kind: 'debt', date: todayStr(), note })
+    setBusy(false)
+    if (error) return setErr('Не сохранилось: ' + error.message)
+    onClose(true)
+  }
+  return (
+    <Sheet title="Старый долг поставщику" subtitle="Склад не меняется — только сколько ты должен" onClose={() => onClose(false)}
+      actions={<><button className="btn btn-secondary" onClick={() => onClose(false)}>Отмена</button><button className="btn btn-primary" disabled={busy} onClick={save}>Сохранить</button></>}>
+      <div className="form-grid">
+        <label className="field"><span className="field-label">У кого</span>
+          <input className="input" list="suppliers2" value={f.supplier} placeholder="Например, Мукомол" onChange={e => setF({ ...f, supplier: e.target.value })} />
+          <datalist id="suppliers2">{suppliers.map(s => <option key={s} value={s} />)}</datalist></label>
+        <div className="form-grid cols-2">
+          <label className="field"><span className="field-label">Мешков в долг</span>
+            <input className="input" inputMode="decimal" value={f.bags} placeholder="0" onChange={e => setF({ ...f, bags: e.target.value, amount: '' })} /></label>
+          <label className="field"><span className="field-label">По цене, ₸</span>
+            <input className="input" inputMode="decimal" value={f.price} placeholder="10500" onChange={e => setF({ ...f, price: e.target.value, amount: '' })} /></label>
+        </div>
+        <label className="field"><span className="field-label">Или сразу сумма долга, ₸</span>
+          <input className="input big" inputMode="decimal" value={f.amount !== '' ? f.amount : amount ? String(amount) : ''} placeholder="0" onChange={e => setF({ ...f, amount: e.target.value })} /></label>
+        <div className="faint" style={{ fontSize:13 }}>Мешки, которые сейчас лежат на складе, внеси отдельно: «Приход» → «Уже было».</div>
+      </div>
+      <Err text={err} />
     </Sheet>
   )
 }
