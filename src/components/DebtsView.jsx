@@ -169,9 +169,9 @@ function ShopLedger({ shop, balance, isOwner, me, onClose }) {
       if (v) events.push({ date: d, order: 0, label: `Взяли ${(s.quantity || 0) - (s.returns || 0)} шт`, amount: -v })
       if (p) events.push({ date: d, order: 1, label: cash && kaspi ? `Оплата: наличными ${fmtMoney(cash)}, Каспи ${fmtMoney(kaspi)}` : kaspi ? 'Оплата Каспи' : 'Оплата наличными', amount: p })
     })
-    q.data.payments.forEach(p => events.push({
+    q.data.payments.filter(p => Number(p.amount)).forEach(p => events.push({
       date: p.date, order: 2, p,
-      label: p.kind === 'adjust' ? `Поправка${p.note ? ': ' + p.note : ''}` : `Оплата долга, ${p.method === 'Каспи' ? 'Каспи' : 'наличными'}${p.note ? ' · ' + p.note : ''}`,
+      label: p.carried_since ? p.note : p.kind === 'adjust' ? `Поправка${p.note ? ': ' + p.note : ''}` : `Оплата долга, ${p.method === 'Каспи' ? 'Каспи' : 'наличными'}${p.note ? ' · ' + p.note : ''}`,
       amount: Number(p.amount),
     }))
     events.sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order)

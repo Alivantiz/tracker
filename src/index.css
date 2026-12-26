@@ -207,3 +207,24 @@ body.kb .toast { bottom: 12px; }
 .row.link { padding: 12px 16px; min-height: 48px; justify-content: flex-start; }
 .sheet-actions > .btn-row { flex: 1; } .btn-row > .btn-primary { flex: 2; }
 a.btn { text-decoration: none; }
+
+/* ── очистка записей ── */
+.btn-erase { background: var(--neg); color: #fff; }
+.btn-erase:active { background: #c93c41; }
+.sheet-actions > .btn-erase { flex: 2; }
+.notice b { font-weight: 600; }
+.cal-field { display: flex; align-items: center; padding: 0; overflow: hidden; }
+.cal-field.on { border-color: var(--accent); }
+.cal-field button { flex: 1; min-width: 0; height: 42px; background: none; border: none; padding: 0 12px; font-size: 16px; text-align: left; white-space: nowrap; }
+.cal-field .cal-x { flex: 0 0 36px; padding: 0; color: var(--text-2); display: flex; align-items: center; justify-content: center; }
+.cal { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-card); padding: 8px 12px 12px; margin-top: 8px; }
+.cal-head { display: flex; justify-content: space-between; align-items: center; padding-left: 6px; }
+.cal-head b { font-weight: 600; }
+.cal-head .icon-btn { color: var(--accent); }
+.cal-head .icon-btn:disabled { color: var(--text-3); opacity: .5; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; }
+.cal-wd { font-size: 12px; color: var(--text-3); line-height: 24px; }
+.cal-day { height: 38px; border: none; background: none; font-size: 16px; }
+.cal-day:disabled { color: var(--text-3); cursor: default; }
+.cal-day.in { background: var(--accent-soft); color: var(--accent); }
+.cal-day.sel { background: var(--accent); color: var(--accent-ink); font-weight: 600; border-radius: var(--r-control); }

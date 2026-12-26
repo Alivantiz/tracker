@@ -31,7 +31,8 @@ function isNetwork(err) {
 }
 
 // День по дате: ищем, а если нет — создаём (правки копятся по дате, работает и офлайн)
-const dayIds = {}
+let dayIds = {}
+export function forgetDays() { dayIds = {} }   // после очистки старых дней их номера недействительны
 async function dayIdFor(date) {
   if (dayIds[date]) return dayIds[date]
   let r = await supabase.from('days').select('id').eq('date', date).maybeSingle()

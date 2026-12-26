@@ -111,7 +111,7 @@ export function Sheet({ children, onClose, title, subtitle, actions }) {
   }, [])
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={e => e.stopPropagation()} role="dialog" aria-label={title}>
+      <div className="sheet" onClick={e => e.stopPropagation()} role="dialog" aria-label={typeof title === 'string' ? title : undefined}>
         <div className="sheet-grip" />
         {title && (
           <div className="sheet-head">

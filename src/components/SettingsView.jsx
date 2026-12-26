@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
-import { Pencil, KeyRound, ChevronRight, Plus, Search, Archive, RotateCcw, Trash2, LogOut, Check, GripVertical, ChevronUp, Bell, BellOff, Download } from 'lucide-react'
-import { supabase, must, fetchAll } from '../supabase'
+import { Pencil, KeyRound, ChevronRight, Plus, Search, Archive, RotateCcw, Trash2, LogOut, Check, GripVertical, ChevronUp, Bell, BellOff } from 'lucide-react'
+import { supabase, must } from '../supabase'
 import { pushSupported, pushStatus, enablePush, disablePush, isStandalone, isIOS } from '../push'
 import { useAuth } from '../auth'
 import { Loading, ErrorBox, useLoad, Sheet, Segmented } from '../ui'
 import { fmtMoney, normalize, CATS, CAT_LABEL } from '../utils'
+import ClearSheet from './ClearSheet'
 
 const TPL_CATS = [{ value:'Закупы', label:'Закупы' }, { value:'Расходы', label:'Расходы' }, { value:'Зарплата', label:'Зарплата' }]
 const MAT_CATS = CATS.map(c => ({ value:c, label:CAT_LABEL[c] }))
@@ -135,8 +136,19 @@ function OwnerSettings() {
       </div>
 
       <BackupSection />
+
+      <div className="section-label">Старые записи</div>
+      <div className="group">
+        <button className="row" onClick={() => setSheet({ type:'clear' })}>
+          <Trash2 size={18} className="muted" style={{ flexShrink:0 }} />
+          <div className="row-main"><div className="row-title">Очистить записи</div><div className="row-sub">До выбранной даты или между датами</div></div>
+          <ChevronRight size={18} className="faint" />
+        </button>
+      </div>
+
       <AccountSection />
 
+      {sheet?.type === 'clear' && <ClearSheet onClose={changed => { setSheet(null); if (changed) q.reload() }} />}
       {sheet?.type === 'order' && <OrderSheet shops={active} onClose={close} />}
       {sheet?.type === 'shop' && <ShopSheet shop={sheet.item} shops={shops} couriers={couriers} onClose={close} />}
       {sheet?.type === 'tpl' && <TplSheet tpl={sheet.item} templates={templates} onClose={close} />}
@@ -485,29 +497,11 @@ function OrderSheet({ shops, onClose }) {
 
 // ── Резервная копия ───────────────────────────────────────────────────
 function BackupSection() {
-  const [busy, setBusy] = useState(false), [msg, setMsg] = useState('')
-  async function download() {
-    setBusy(true); setMsg('')
-    try {
-      const tables = ['profiles', 'shops', 'days', 'sales', 'payments', 'expenses', 'materials', 'expense_templates']
-      const out = { made_at: new Date().toISOString() }
-      for (const t of tables) out[t] = await fetchAll(() => supabase.from(t).select('*').order('id'))
-      const h = await supabase.from('handovers').select('*'); if (!h.error) out.handovers = h.data
-      const name = `lepeshki-${new Date().toISOString().slice(0, 10)}.json`
-      const file = new File([JSON.stringify(out)], name, { type: 'application/json' })
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name })
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
-      setMsg(`Готово: ${out.days.length} дней, ${out.sales.length} продаж`)
-    } catch (e) { if (e?.name !== 'AbortError') setMsg('Не получилось: ' + (e.message || e)) }
-    setBusy(false)
-  }
   return (
     <>
       <div className="section-label">Резервная копия</div>
       <div className="card">
-        <div className="muted" style={{ fontSize:14 }}>Раз в неделю копия всех данных сохраняется автоматически. Можно скачать копию и себе — например, в «Файлы» или отправить в WhatsApp.</div>
-        <button className="btn btn-secondary btn-block" style={{ marginTop:12 }} disabled={busy} onClick={download}><Download size={16} /> {busy ? 'Собираю…' : 'Скачать копию данных'}</button>
-        {msg && <div className="muted" style={{ fontSize:13, marginTop:8 }}>{msg}</div>}
+        <div className="muted" style={{ fontSize:14 }}>Раз в неделю копия всех данных сохраняется автоматически.</div>
       </div>
     </>
   )
